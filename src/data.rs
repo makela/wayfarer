@@ -107,8 +107,8 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "Hǎi dǐ zhēn",
             "Needle at the Bottom of the Sea",
         ),
-        ("06:26", "山通臂", "Shān tōng bì", "Raise Arms and Push"),
-        ("06:37", "抷身锤", "Pī shēn chuí", "Fist Near the Waist"),
+        ("06:26", "山通背", "Shān tōng bì", "Raise Arms and Push"),
+        ("06:37", "撇身捶", "Piē shēn chuí", "Fist Near the Waist"),
         (
             "06:56",
             "上步搬揽捶",
@@ -142,11 +142,11 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
         ),
         (
             "10:57",
-            "進步栽捶",
+            "进步栽捶",
             "Jìn bù zāi chuí",
             "Step Forward and Punch Down",
         ),
-        ("11:08", "抷身锤", "Pī shēn chuí", "Fist Near the Waist"),
+        ("11:08", "撇身捶", "Piē shēn chuí", "Fist Near the Waist"),
         (
             "11:28",
             "上步搬揽捶",
@@ -168,7 +168,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
         ),
         (
             "13:00",
-            "双凤貫耳",
+            "双凤贯耳",
             "Shuāng fèng guàn ěr",
             "Double Winds Through the Ears",
         ),
@@ -250,7 +250,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "Hǎi dǐ zhēn",
             "Needle at the Bottom of the Sea",
         ),
-        ("23:00", "山通臂", "Shān tōng bì", "Raise Arms and Push"),
+        ("23:00", "山通背", "Shān tōng bì", "Raise Arms and Push"),
         (
             "23:12",
             "白蛇吐信",
@@ -308,7 +308,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
         ),
         (
             "28:22",
-            "转身双擺莲",
+            "转身双摆莲",
             "Zhuǎn shēn shuāng bǎi lián",
             "Turn Around and Slap-Kick",
         ),
