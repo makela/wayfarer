@@ -181,7 +181,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
         ),
         (
             "13:51",
-            "上部搬揽捶",
+            "上步搬揽捶",
             "Shàng bù bān lǎn chuí",
             "Step Forward and Punch",
         ),
@@ -259,7 +259,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
         ),
         (
             "23:36",
-            "上部搬揽捶",
+            "上步搬揽捶",
             "Shàng bù bān lǎn chuí",
             "Step Forward and Punch",
         ),
@@ -320,7 +320,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
         ),
         (
             "28:51",
-            "上部搬揽捶",
+            "上步搬揽捶",
             "Shàng bù bān lǎn chuí",
             "Step Forward and Punch",
         ),
