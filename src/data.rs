@@ -285,7 +285,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "26:47",
             "上步揽雀尾",
             "Shàng bù lǎn què wěi",
-            "Embrace the Bird's Tail",
+            "Embrace the Bird's Tail with Step",
         ),
         ("27:30", "单鞭", "Dān biān", "Single Whip"),
         (
