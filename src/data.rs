@@ -72,7 +72,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "Jìn bù bān lǎn chuí",
             "Step Forward and Punch",
         ),
-        ("02:57", "如封似闭", "Rú fēng sì bì", "Retreat and Seal"),
+        ("02:56", "如封似闭", "Rú fēng sì bì", "Retreat and Seal"),
         ("03:12", "十字手", "Shí zì shǒu", "Cross Hands"),
         (
             "03:26",
@@ -80,7 +80,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "Bào hǔ guī shān",
             "Carry Tiger Back to Mountain",
         ),
-        ("04:08", "肘底看捶", "Zhǒu dǐ kàn chuí", "Fist Under Elbow"),
+        ("04:09", "肘底看捶", "Zhǒu dǐ kàn chuí", "Fist Under Elbow"),
         (
             "04:42",
             "倒撵猴",
@@ -107,7 +107,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "Hǎi dǐ zhēn",
             "Needle at the Bottom of the Sea",
         ),
-        ("06:26", "山通背", "Shān tōng bì", "Raise Arms and Push"),
+        ("06:25", "山通背", "Shān tōng bì", "Raise Arms and Push"),
         ("06:37", "撇身捶", "Piē shēn chuí", "Fist Near the Waist"),
         (
             "06:56",
@@ -115,13 +115,13 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "Shàng bù bān lǎn chuí",
             "Step Forward and Punch",
         ),
-        ("07:24", "揽雀尾", "Lǎn què wěi", "Embrace the Bird's Tail"),
+        ("07:23", "揽雀尾", "Lǎn què wěi", "Embrace the Bird's Tail"),
         ("08:07", "单鞭", "Dān biān", "Single Whip"),
         ("08:29", "云手", "Yún shǒu", "Cloud Hands"),
-        ("09:20", "单鞭", "Dān biān", "Single Whip"),
+        ("09:21", "单鞭", "Dān biān", "Single Whip"),
         ("09:32", "高探马", "Gāo tàn mǎ", "High-Pat the Horse"),
         ("09:40", "右分脚", "Yòu fēn jiǎo", "Right Side Kick"),
-        ("09:58", "左分脚", "Zuǒ fèn jiǎo", "Left Side Kick"),
+        ("09:59", "左分脚", "Zuǒ fèn jiǎo", "Left Side Kick"),
         (
             "10:17",
             "转身蹬脚",
@@ -295,7 +295,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "Single Whip Lower Posture",
         ),
         (
-            "28:02",
+            "28:01",
             "上步七星捶",
             "Shàng bù qīxīng chuí",
             "Step Forward and Cross-Punch",
@@ -313,13 +313,13 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
             "Turn Around and Slap-Kick",
         ),
         (
-            "28:40",
+            "28:39",
             "弯弓射虎",
             "Wān gōng shè hǔ",
             "Draw Bow and Shoot Tiger",
         ),
         (
-            "28:51",
+            "28:50",
             "上步搬揽捶",
             "Shàng bù bān lǎn chuí",
             "Step Forward and Punch",
