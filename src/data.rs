@@ -118,7 +118,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
         ("07:23", "揽雀尾", "Lǎn què wěi", "Embrace the Bird's Tail"),
         ("08:07", "单鞭", "Dān biān", "Single Whip"),
         ("08:29", "云手", "Yún shǒu", "Cloud Hands"),
-        ("09:21", "单鞭", "Dān biān", "Single Whip"),
+        ("09:20", "单鞭", "Dān biān", "Single Whip"),
         ("09:32", "高探马", "Gāo tàn mǎ", "High-Pat the Horse"),
         ("09:40", "右分脚", "Yòu fēn jiǎo", "Right Side Kick"),
         ("09:59", "左分脚", "Zuǒ fèn jiǎo", "Left Side Kick"),
