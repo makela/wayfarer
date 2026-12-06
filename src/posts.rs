@@ -1,5 +1,5 @@
 use crate::data::get_extra_markup;
-use crate::search::{Excerpt, SearchText, find_word, html_text, normalize, query_words};
+use crate::search::{Excerpt, SearchText, html_text, query_words};
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use markdown::mdast::Node;
 use rss::{Guid, Item};
@@ -383,8 +383,8 @@ impl PostRepository {
             .published(now)
             .filter_map(|post| {
                 let page = self.post_map.get(&post.url)?;
-                let title = normalize(&post.title);
-                let in_title = |word: &str| find_word(&title, word).is_some();
+                let title = SearchText::new(&post.title);
+                let in_title = |word: &str| title.contains(word);
                 if !words
                     .iter()
                     .all(|word| in_title(word) || page.search_text.contains(word))

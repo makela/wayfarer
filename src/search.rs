@@ -1,5 +1,10 @@
 //! Full text search over the posts. The blog is small, so every search simply
 //! scans the text of every post, which takes well under a millisecond.
+//!
+//! Words match without regard to case or accents, from the start of a word
+//! in the text. A word searched for with accents of its own, such as the
+//! tone marks of *àn* or *jǐ*, matches only as written and as a whole word,
+//! so that short pinyin syllables don't find "and" or "jian".
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
@@ -37,18 +42,53 @@ pub fn find_word(text: &str, word: &str) -> Option<usize> {
         .find(|&index| starts_word(index))
 }
 
-/// The words of a search query, normalized, without duplicates.
+/// Lowercase, accents kept, each character the one it was: as a word with
+/// accents is searched for, see [`is_exact`].
+fn lower(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// Whether a query word, from [`query_words`], is matched exactly: it has
+/// accents of its own.
+#[must_use]
+pub fn is_exact(word: &str) -> bool {
+    normalize(word) != word
+}
+
+/// The words of a search query, normalized unless written with accents
+/// (then lowercase only), without duplicates.
 #[must_use]
 pub fn query_words(query: &str) -> Vec<String> {
-    let query: String = query.chars().take(MAX_QUERY_CHARS).collect();
+    let query: String = query.nfc().take(MAX_QUERY_CHARS).collect();
     let mut words: Vec<String> = Vec::new();
-    for word in normalize(&query).split_whitespace() {
-        if !words.iter().any(|known| known == word) {
-            words.push(word.to_string());
+    for word in query.split_whitespace() {
+        let lowered: String = word.chars().map(lower).collect();
+        let normalized = normalize(&lowered);
+        let word = if normalized == lowered {
+            normalized
+        } else {
+            lowered
+        };
+        if !words.contains(&word) {
+            words.push(word);
         }
     }
     words.truncate(MAX_QUERY_WORDS);
     words
+}
+
+/// Index of the first place in `text` where `word` is a whole word, both
+/// lowercase with their accents.
+fn find_exact(text: &[char], word: &[char]) -> Option<usize> {
+    if word.is_empty() || word.len() > text.len() {
+        return None;
+    }
+    (0..=text.len() - word.len()).find(|&start| {
+        let end = start + word.len();
+        text[start..end] == *word
+            && !(start > 0 && text[start - 1].is_alphanumeric())
+            && !(end < text.len() && text[end].is_alphanumeric())
+    })
 }
 
 /// Text prepared for searching: matches are found in the normalized text and
@@ -60,6 +100,8 @@ pub struct SearchText {
     /// For each character of `normalized`, the index of the original
     /// character it came from.
     origin: Vec<usize>,
+    /// The original lowercase, for words searched for with accents.
+    lowered: Vec<char>,
 }
 
 /// An excerpt of a text around a match, to show the match highlighted.
@@ -77,7 +119,7 @@ impl SearchText {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
-            .chars()
+            .nfc()
             .collect();
         let mut normalized = String::new();
         let mut origin = Vec::new();
@@ -87,28 +129,41 @@ impl SearchText {
                 origin.push(index);
             }
         }
+        let lowered = original.iter().copied().map(lower).collect();
         SearchText {
             original,
             normalized,
             origin,
+            lowered,
         }
     }
 
-    /// Whether a word in the text starts with the normalized `word`, see [`find_word`].
-    #[must_use]
-    pub fn contains(&self, word: &str) -> bool {
-        find_word(&self.normalized, word).is_some()
-    }
-
-    /// The text around the first place where the normalized `word` appears,
-    /// cut at word boundaries.
-    #[must_use]
-    pub fn excerpt(&self, word: &str) -> Option<Excerpt> {
+    /// The original characters where `word`, from [`query_words`], first
+    /// matches: from a word's start if normalized, see [`find_word`], or as
+    /// a whole word as written if with accents.
+    fn find(&self, word: &str) -> Option<std::ops::Range<usize>> {
+        if is_exact(word) {
+            let word: Vec<char> = word.chars().collect();
+            let start = find_exact(&self.lowered, &word)?;
+            return Some(start..start + word.len());
+        }
         let byte_start = find_word(&self.normalized, word)?;
         let char_start = self.normalized[..byte_start].chars().count();
         let char_end = char_start + word.chars().count();
-        let start = self.origin[char_start];
-        let end = self.origin[char_end - 1] + 1;
+        Some(self.origin[char_start]..self.origin[char_end - 1] + 1)
+    }
+
+    /// Whether the text has `word`, from [`query_words`].
+    #[must_use]
+    pub fn contains(&self, word: &str) -> bool {
+        self.find(word).is_some()
+    }
+
+    /// The text around the first place where `word`, from [`query_words`],
+    /// appears, cut at word boundaries.
+    #[must_use]
+    pub fn excerpt(&self, word: &str) -> Option<Excerpt> {
+        let std::ops::Range { start, end } = self.find(word)?;
 
         let mut from = start.saturating_sub(CONTEXT_BEFORE);
         if from > 0 {
@@ -194,6 +249,27 @@ mod tests {
         assert!(!text.contains("quan"));
         assert!(text.contains("极拳"));
         assert_eq!(find_word("woman man", "man"), Some(6));
+    }
+
+    #[test]
+    fn words_with_accents_match_as_written_and_whole() {
+        assert_eq!(query_words("Àn an JǏ"), vec!["àn", "an", "jǐ"]);
+        let text = SearchText::new("Péng, lǚ, jǐ and àn, then an Andrew and jiàn.");
+        assert!(text.contains("àn") && text.contains("jǐ") && text.contains("lǚ"));
+        assert!(text.contains("péng"));
+        assert!(!text.contains("án") && !text.contains("jì"));
+        assert_eq!(
+            text.excerpt("àn").map(|e| e.matched),
+            Some("àn".to_string())
+        );
+        // Not inside a word: jiàn has no àn, màn no àn
+        let text = SearchText::new("A jiàn and màn quán.");
+        assert!(!text.contains("àn"));
+        assert!(text.contains("an") && text.contains("man quan"));
+        // Decomposed accents in the text match too.
+        assert!(SearchText::new("A\u{0300}n is pressing.").contains("àn"));
+        // A phrase with accents, as written
+        assert!(SearchText::new("Màn quán").contains("màn quán"));
     }
 
     #[test]
