@@ -20,7 +20,7 @@ pub fn get_slow_set_names() -> Vec<(&'static str, &'static str, &'static str, &'
     vec![
         ("00:00", "预备式", "Yùbèi shì", "Preparation"),
         (
-            "00:05",
+            "00:04",
             "太极起式",
             "Tàijí qǐ shì",
             "Tai Chi Starting Movement",
