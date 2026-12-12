@@ -35,6 +35,7 @@
           buildInputs = [
             (rustOf pkgs)
             just
+            cargo-audit
             watchexec
             watchman
             tailwindcss_4
