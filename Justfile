@@ -10,3 +10,7 @@ dev:
 
 tailwind:
     tailwindcss -i ./input.css -o ./dist/styles.css --watch
+
+# Check Cargo.lock against the RustSec advisory database
+audit:
+    cargo audit
