@@ -419,6 +419,53 @@ async fn add_noindex(mut response: Response) -> Response {
     response
 }
 
+/// The security headers of every response outside dev mode.
+const SECURITY_HEADERS: [(HeaderName, HeaderValue); 4] = [
+    // Browsers trust the Content-Type rather than guessing from the content.
+    (
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    ),
+    // Other sites learn only which site a reader came from, not the page,
+    // whose address may have the code of a subscription.
+    (
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    ),
+    // Other sites can't show the site in a frame.
+    (header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")),
+    // Only HTTPS for this host for a year. Browsers ignore it over plain
+    // HTTP. The bare domain's redirect needs its own from the reverse proxy.
+    (
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000"),
+    ),
+];
+
+/// The pages load only the site's own styles, fonts and images, run only its
+/// own script files, none inline, and show the videos (see
+/// embed-video.js). The structured data isn't run, so it needs no source.
+/// Framing by other sites, forms to other sites and `<base>` are refused.
+const CONTENT_SECURITY_POLICY: HeaderValue = HeaderValue::from_static(
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
+     img-src 'self'; frame-src https://www.youtube-nocookie.com; base-uri 'none'; \
+     form-action 'self'; frame-ancestors 'none'",
+);
+
+async fn add_security_headers(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.extend(SECURITY_HEADERS);
+    // Not on the feed and the sitemap: it would take the styles of the
+    // browser's own view of them.
+    let is_page = headers
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|content_type| content_type.as_bytes().starts_with(b"text/html"));
+    if is_page {
+        headers.insert(header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY);
+    }
+    response
+}
+
 /// Sets `Cache-Control` for static files. Versioned URLs (`?v=<hash>`, see
 /// `assets::url`) change with their content, so they are cached for a year;
 /// other files for a day. Errors are not cached, and nothing is in dev mode.
@@ -970,10 +1017,12 @@ fn app(state: AppState, static_dir: &FsPath, dev: bool) -> Router {
     } else {
         app
     };
+    // Not in dev mode, so that localhost is never pinned to HTTPS, and live
+    // reload's inline script is not blocked.
     let app = if dev {
         app.layer(LiveReloadLayer::new())
     } else {
-        app
+        app.layer(middleware::map_response(add_security_headers))
     };
     // Outermost, so that live reload can still inject into uncompressed HTML.
     // Images are already skipped by the default predicate, and so are fonts here.
@@ -1588,6 +1637,54 @@ mod tests {
             r#"<a class="video-fallback" href="https://www.youtube.com/watch?v=mha0hp_cLHE">"#,
             "Watch the video on YouTube</a></div>"
         )));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn responses_have_security_headers() -> TestResult {
+        let app = test_app("https://www.example.com", false).await?;
+        for uri in ["/", "/static/styles.css", "/feed.xml", "/no-such-page"] {
+            let (headers, _) = fetch(&app, uri).await?;
+            for (name, value) in SECURITY_HEADERS {
+                assert_eq!(headers.get(&name), Some(&value), "{name} of {uri}");
+            }
+            let is_page = matches!(uri, "/" | "/no-such-page");
+            assert_eq!(
+                headers.get(header::CONTENT_SECURITY_POLICY),
+                is_page.then_some(&CONTENT_SECURITY_POLICY),
+                "{uri}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The Content Security Policy blocks inline scripts and styles.
+    #[tokio::test]
+    async fn pages_have_nothing_inline() -> TestResult {
+        let app = test_app("https://www.example.com", false).await?;
+        let (_, script) = fetch(&app, "/static/embed-video.js").await?;
+        assert!(!script.contains(" onclick=") && !script.contains(" style="));
+        let (_, sitemap) = fetch(&app, "/sitemap.xml").await?;
+        for loc in sitemap.split("<loc>https://www.example.com").skip(1) {
+            let path = loc.split('<').next().unwrap_or_default();
+            let (_, page) = fetch(&app, path).await?;
+            assert!(
+                !page.contains(" style=") && !page.contains("<style"),
+                "{path}"
+            );
+            assert!(!page.contains(" onclick="), "{path}");
+            for script in page.split("<script").skip(1) {
+                let tag = script.split('>').next().unwrap_or_default();
+                assert!(
+                    tag.contains(" src=\"/static/") || tag.contains("application/ld+json"),
+                    "{path}: {tag}"
+                );
+            }
+            for image in page.split("<img").skip(1) {
+                let tag = image.split('>').next().unwrap_or_default();
+                assert!(tag.contains(" src=\"/static/"), "{path}: {tag}");
+            }
+        }
         Ok(())
     }
 

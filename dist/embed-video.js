@@ -14,10 +14,12 @@ function renderVideo(element) {
       <div class="require-cookies">
         This video is loaded from YouTube, which may store data on your device
         and receives your IP address.
-        <button onclick="acceptCookies()">Load the video</button>
+        <button>Load the video</button>
         or watch it on
         <a href="https://www.youtube.com/watch?v=${videoId}" target="_blank">YouTube</a>.
       </div>`
+    // Not as onclick, which the Content-Security-Policy blocks
+    element.querySelector("button").addEventListener("click", acceptCookies)
   }
 }
 
