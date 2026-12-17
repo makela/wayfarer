@@ -1,11 +1,12 @@
 # NixOS module running copies of the blog as hardened systemd services, one
 # per instance. Import it in the server's configuration.nix, e.g. from a clone
-# of this repository, and put a reverse proxy such as nginx in front:
+# of this repository. With a domain, nginx serves the site there with a Let's
+# Encrypt certificate:
 #
 #   imports = [ /srv/wayfarer/nix/module.nix ];
 #   services.taichiwayfarer.instances = {
 #     www = {
-#       siteUrl = "https://www.taichiwayfarer.com";
+#       domain = "www.taichiwayfarer.com";
 #       # Gmail with an app password (needs 2-Step Verification on the account)
 #       smtp = {
 #         host = "smtp.gmail.com";
@@ -16,18 +17,16 @@
 #     alt = {
 #       package = pkgs.callPackage /srv/wayfarer-alt/nix/package.nix { };
 #       port = 3001;
-#       siteUrl = "https://alt.taichiwayfarer.com";
+#       domain = "alt.taichiwayfarer.com";
 #       noindex = true;
 #     };
 #   };
 #
-# Each instance has its nginx locations ready (nginxLocations):
-#
-#   services.nginx.virtualHosts."www.taichiwayfarer.com" = {
-#     enableACME = true;
-#     forceSSL = true;
-#     locations = config.services.taichiwayfarer.instances.www.nginxLocations;
-#   };
+# Let's Encrypt needs security.acme.acceptTerms and security.acme.defaults.email,
+# once per server. Anything else a host needs, such as a password or a redirect,
+# goes to its nginx virtual host as usual, next to what the module sets.
+# Without a domain, set siteUrl; the module then leaves nginx alone, for a
+# virtual host of your own with the instance's nginxLocations.
 #
 # Each instance runs as the service taichiwayfarer-<name>. Its database,
 # e.g. of subscribers to new posts, is
@@ -50,6 +49,10 @@ let
   listenAddressOf =
     host: port: if lib.hasInfix ":" host then "[${host}]:${toString port}" else "${host}:${toString port}";
 
+  hostName = lib.types.strMatching "[a-zA-Z0-9.-]+" // {
+    description = "host name without https:// or a path, such as www.taichiwayfarer.com";
+  };
+
   instanceOptions =
     { name, config, ... }:
     {
@@ -67,10 +70,20 @@ let
           description = "The blog package, including its posts and static files.";
         };
 
+        domain = lib.mkOption {
+          type = lib.types.nullOr hostName;
+          default = null;
+          example = "www.taichiwayfarer.com";
+          description = ''
+            Domain where nginx serves the site, with a Let's Encrypt certificate.
+            Leave null to configure the reverse proxy yourself.
+          '';
+        };
+
         siteUrl = lib.mkOption {
           type = lib.types.str;
           example = "https://www.taichiwayfarer.com";
-          description = "Public address of the site, used for absolute links, the feed and the sitemap.";
+          description = "Public address of the site, used for absolute links, the feed and the sitemap. With a domain, https:// and it by default.";
         };
 
         noindex = lib.mkOption {
@@ -173,6 +186,9 @@ let
           default = "taichiwayfarer=info,tower_http=info";
           description = "Log filter (RUST_LOG). Logs go to the journal.";
         };
+      };
+      config = lib.mkIf (config.domain != null) {
+        siteUrl = lib.mkDefault "https://${config.domain}";
       };
     };
 
@@ -283,6 +299,9 @@ let
 
   # host:port of each instance, to catch two instances on the same port.
   addresses = lib.mapAttrsToList (_: instance: "${instance.host}:${toString instance.port}") instances;
+
+  # The instances nginx serves, each at its domain
+  hosted = lib.filterAttrs (_: instance: instance.domain != null) instances;
 in
 {
   options.services.taichiwayfarer.instances = lib.mkOption {
@@ -302,6 +321,24 @@ in
       assertion = instance.smtp.user == null || instance.smtp.passwordFile != null;
       message = "services.taichiwayfarer.instances.${name}.smtp: a user needs a passwordFile.";
     }) instances;
+
+    # Defaults, so that a host can have e.g. a certificate of its own
+    services.nginx = lib.mkIf (hosted != { }) {
+      enable = true;
+      virtualHosts = lib.mkMerge (
+        lib.mapAttrsToList (_: instance: {
+          ${instance.domain} = {
+            enableACME = lib.mkDefault true;
+            forceSSL = lib.mkDefault true;
+            locations = instance.nginxLocations;
+          };
+        }) hosted
+      );
+    };
+    networking.firewall.allowedTCPPorts = lib.mkIf (hosted != { }) [
+      80
+      443
+    ];
 
     systemd.services = lib.mapAttrs' service instances;
     environment.systemPackages = lib.mapAttrsToList subscribersCommand instances;
