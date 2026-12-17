@@ -106,7 +106,8 @@ way it builds a minified `styles.css`, and resizes the photos to at most
 
 `nix/module.nix` is a NixOS module that runs the site as a hardened systemd
 service, one per instance, listening on 127.0.0.1:3000 by default. Put a
-reverse proxy with TLS, such as nginx, in front. Usage, for example with a
+reverse proxy with TLS, such as nginx, in front: each instance has its
+locations for a virtual host ready (`nginxLocations`). Usage, for example with a
 `www` instance and a test copy that search engines don't index, is described
 at the top of the module.
 

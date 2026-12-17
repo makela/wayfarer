@@ -21,6 +21,14 @@
 #     };
 #   };
 #
+# Each instance has its nginx locations ready (nginxLocations):
+#
+#   services.nginx.virtualHosts."www.taichiwayfarer.com" = {
+#     enableACME = true;
+#     forceSSL = true;
+#     locations = config.services.taichiwayfarer.instances.www.nginxLocations;
+#   };
+#
 # Each instance runs as the service taichiwayfarer-<name>. Its database,
 # e.g. of subscribers to new posts, is
 # /var/lib/taichiwayfarer-<name>/taichiwayfarer.db, and
@@ -39,8 +47,11 @@
 let
   instances = lib.filterAttrs (_: instance: instance.enable) config.services.taichiwayfarer.instances;
 
+  listenAddressOf =
+    host: port: if lib.hasInfix ":" host then "[${host}]:${toString port}" else "${host}:${toString port}";
+
   instanceOptions =
-    { name, ... }:
+    { name, config, ... }:
     {
       options = {
         enable = lib.mkOption {
@@ -78,6 +89,18 @@ let
           type = lib.types.port;
           default = 3000;
           description = "Port to listen on (instance ${name}).";
+        };
+
+        nginxLocations = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
+          readOnly = true;
+          default."/".proxyPass = "http://${listenAddressOf config.host config.port}";
+          defaultText = lib.literalExpression ''{ "/".proxyPass = "http://127.0.0.1:3000"; }'';
+          description = ''
+            The instance's nginx locations: everything to the site, the static
+            files included. For an nginx virtual host:
+            locations = config.services.taichiwayfarer.instances.<name>.nginxLocations;
+          '';
         };
 
         mail = {
