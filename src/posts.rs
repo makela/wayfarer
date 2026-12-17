@@ -1,4 +1,4 @@
-use crate::data::get_extra_markup;
+use crate::data::{SLOW_SET_TITLE, get_extra_markup};
 use crate::search::{Excerpt, SearchText, html_text, query_words};
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use markdown::mdast::Node;
@@ -136,6 +136,46 @@ const POSTS: &[(&str, &str, &str)] = &[
     ("European Tour 2023", "november-2023", "2023-11-10 16:05"),
     ("Bosco Falconeria, Harvest of Catarratto", "bosco-harvest-2023", "2023-10-27 17:15"),
 ];
+
+/// Where a post is from, as (url, place), when its title doesn't say so:
+/// added to the title for search engines and link previews.
+#[rustfmt::skip]
+const PLACES: &[(&str, &str)] = &[
+    ("study-your-movements", "Helsinki Workshop 2026"),
+    ("dont-think-just-do", "Sandy Island Camp 2026"),
+    ("learn-by-watching", "La Honda Camp 2026"),
+    ("june-2026", "Copenhagen, Lapland and Valsesia 2026"),
+    ("etna-2026", "Etna Camp 2026"),
+    ("april-2026", "Palermo and Mèze 2026"),
+    ("march-2026", "Helsinki and Mariehamn 2026"),
+    ("february-2026", "Pyrenees, Helsinki and Florence 2026"),
+    ("january-2026", "Winter Camp in Felton 2026"),
+    ("december-2025", "Copenhagen, Helsinki and Mariehamn 2025"),
+    ("november-2025", "Palermo, Arezzo and Città di Castello 2025"),
+    ("october-2025", "Helsinki Workshop 2025"),
+    ("sandy-2025", "Sandy Island Camp 2025"),
+    ("la-honda-2025", "La Honda Camp 2025"),
+    ("mera-2025", "Mera Camp 2025"),
+    ("lapland-2025", "Lapland Camp 2025"),
+    ("may-2025", "Copenhagen Workshop 2025"),
+    ("april-2025", "Mèze and Helsinki 2025"),
+    ("march-2025", "Palermo Workshop 2025"),
+    ("february-2025", "Pyrenees and Helsinki 2025"),
+    ("january-2025", "Winter Camp in Felton 2025"),
+    ("december-2024", "Helsinki and Mariehamn 2024"),
+    ("november-2024", "Palermo, Arezzo and Voiron 2024"),
+];
+
+/// The title of the post named `url` for search engines and link previews.
+fn search_title(title: &str, url: &str) -> String {
+    if url == "the-slow-set" {
+        return SLOW_SET_TITLE.to_string();
+    }
+    match PLACES.iter().find(|(post, _)| *post == url) {
+        Some((_, place)) => format!("{title}: {place}"),
+        None => title.to_string(),
+    }
+}
 
 fn get_posts() -> Result<Vec<Post>, String> {
     POSTS
@@ -282,6 +322,8 @@ pub struct PostPage {
     /// The post's text and the extra content under it, for searching.
     pub search_text: SearchText,
     pub description: String,
+    /// The title for search engines and link previews.
+    pub search_title: String,
     /// The first image of the post, for link previews and search results.
     pub image: Option<PostImage>,
     pub previous_link: Option<PostLink>,
@@ -336,6 +378,7 @@ impl PostRepository {
                     content,
                     search_text: SearchText::new(&text),
                     description: description.unwrap_or_else(|| post.title.clone()),
+                    search_title: search_title(&post.title, &post.url),
                     image,
                     next_link,
                     previous_link: None,
@@ -422,6 +465,21 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let result = PostRepository::new(&root.join("posts"), &root.join("dist"));
         assert!(result.is_ok(), "{:?}", result.err());
+    }
+
+    #[test]
+    fn every_place_belongs_to_a_post() {
+        for (url, _) in PLACES {
+            assert!(POSTS.iter().any(|(_, post, _)| post == url), "{url}");
+        }
+        assert_eq!(
+            search_title("Do Bigger", "sandy-2025"),
+            "Do Bigger: Sandy Island Camp 2025"
+        );
+        assert_eq!(
+            search_title("Etna Camp 2024", "etna-2024"),
+            "Etna Camp 2024"
+        );
     }
 
     #[test]
