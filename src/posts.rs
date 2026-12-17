@@ -21,6 +21,8 @@ pub fn post_path(url: &str) -> String {
 #[derive(Clone)]
 pub struct Post {
     pub title: String,
+    /// The title for search engines and link previews.
+    pub search_title: String,
     pub url: String,
     pub published_at: NaiveDateTime,
 }
@@ -95,98 +97,73 @@ impl PostLink {
     }
 }
 
-/// Published posts as (title, url, published at in Helsinki time "YYYY-MM-DD HH:MM").
+/// Published posts as (title, place, url, published at in Helsinki time "YYYY-MM-DD HH:MM").
+/// The place is where the post is from, with the year, for its title in search
+/// engines and link previews: "Do Bigger: Sandy Island Camp 2025". It is empty
+/// when the title already says it, or the post isn't from anywhere.
 /// Note: The last post is first, so prepend new stories!
 #[rustfmt::skip]
-const POSTS: &[(&str, &str, &str)] = &[
-    // ("The Sword Set", "the-sword-set", "2026-08-08 08:08"),
-    // ("Chinese Glossary", "chinese-glossary", "2026-08-08 08:08"),
-    ("Study Your Movements", "study-your-movements", "2026-11-16 17:42"),
-    ("Don't Think — Just Do", "dont-think-just-do", "2026-10-24 15:28"),
-    ("Learn by Watching", "learn-by-watching", "2026-10-08 11:41"),
-    ("The Slow Set", "the-slow-set", "2026-08-18 19:52"),
-    ("Come to the Center", "june-2026", "2026-07-05 22:26"),
-    ("Be Aware of Your Body", "etna-2026", "2026-05-29 13:17"),
-    ("Remember by Yourself", "april-2026", "2026-04-30 16:34"),
-    ("Take Your Time", "march-2026", "2026-03-31 16:21"),
-    ("Be a Shadow", "february-2026", "2026-02-28 12:32"),
-    ("Do Your Own Way", "january-2026", "2026-02-11 14:27"),
-    ("Use Your Mind", "december-2025", "2025-12-14 11:44"),
-    ("Practice On Your Own", "november-2025", "2025-12-03 18:28"),
-    ("Don't Stop", "october-2025", "2025-10-20 17:55"),
-    ("Do Bigger", "sandy-2025", "2025-09-23 14:05"),
-    ("Always Practice", "la-honda-2025", "2025-09-13 18:08"),
-    ("Together", "mera-2025", "2025-07-02 10:44"),
-    ("Don't Do Anything Extra", "lapland-2025", "2025-06-25 20:25"),
-    ("Raise Your Spirit", "may-2025", "2025-06-20 14:22"),
-    ("Don't Teach Too Much", "april-2025", "2025-04-17 14:31"),
-    ("Pay Attention", "march-2025", "2025-04-08 09:45"),
-    ("Match Your Energy", "february-2025", "2025-02-13 09:45"),
-    ("Know Your Space", "january-2025", "2025-01-31 17:32"),
-    ("It's all about the Body", "december-2024", "2024-12-02 17:46"),
-    ("Play Tai Chi", "november-2024", "2024-11-30 22:02"),
-    ("Copenhagen, October 2024", "october-2024", "2024-10-23 17:05"),
-    ("Sandy Island 2024", "sandy-2024", "2024-09-18 15:15"),
-    ("Lapland and Mera 2024", "june-2024", "2024-06-20 12:21"),
-    ("Etna Camp 2024", "etna-2024", "2024-05-22 12:02"),
-    ("Mèze and Mariehamn, March 2024", "march-2024", "2024-04-04 18:22"),
-    ("Helsinki and Palermo, February 2024", "february-2024", "2024-02-29 21:05"),
-    ("Modesto and Vermont 2023", "modesto-and-vermont-2023", "2024-01-06 14:45"),
-    ("Sandy Island 2023", "sandy-2023", "2023-12-12 15:00"),
-    ("European Tour 2023", "november-2023", "2023-11-10 16:05"),
-    ("Bosco Falconeria, Harvest of Catarratto", "bosco-harvest-2023", "2023-10-27 17:15"),
+const POSTS: &[(&str, &str, &str, &str)] = &[
+    // ("The Sword Set", "", "the-sword-set", "2026-08-08 08:08"),
+    // ("Chinese Glossary", "", "chinese-glossary", "2026-08-08 08:08"),
+    ("Study Your Movements", "Helsinki Workshop 2026", "study-your-movements", "2026-11-16 17:42"),
+    ("Don't Think — Just Do", "Sandy Island Camp 2026", "dont-think-just-do", "2026-10-24 15:28"),
+    ("Learn by Watching", "La Honda Camp 2026", "learn-by-watching", "2026-10-08 11:41"),
+    ("The Slow Set", "", "the-slow-set", "2026-08-18 19:52"),
+    ("Come to the Center", "Copenhagen, Lapland and Valsesia 2026", "june-2026", "2026-07-05 22:26"),
+    ("Be Aware of Your Body", "Etna Camp 2026", "etna-2026", "2026-05-29 13:17"),
+    ("Remember by Yourself", "Palermo and Mèze 2026", "april-2026", "2026-04-30 16:34"),
+    ("Take Your Time", "Helsinki and Mariehamn 2026", "march-2026", "2026-03-31 16:21"),
+    ("Be a Shadow", "Pyrenees, Helsinki and Florence 2026", "february-2026", "2026-02-28 12:32"),
+    ("Do Your Own Way", "Winter Camp in Felton 2026", "january-2026", "2026-02-11 14:27"),
+    ("Use Your Mind", "Copenhagen, Helsinki and Mariehamn 2025", "december-2025", "2025-12-14 11:44"),
+    ("Practice On Your Own", "Palermo, Arezzo and Città di Castello 2025", "november-2025", "2025-12-03 18:28"),
+    ("Don't Stop", "Helsinki Workshop 2025", "october-2025", "2025-10-20 17:55"),
+    ("Do Bigger", "Sandy Island Camp 2025", "sandy-2025", "2025-09-23 14:05"),
+    ("Always Practice", "La Honda Camp 2025", "la-honda-2025", "2025-09-13 18:08"),
+    ("Together", "Mera Camp 2025", "mera-2025", "2025-07-02 10:44"),
+    ("Don't Do Anything Extra", "Lapland Camp 2025", "lapland-2025", "2025-06-25 20:25"),
+    ("Raise Your Spirit", "Copenhagen Workshop 2025", "may-2025", "2025-06-20 14:22"),
+    ("Don't Teach Too Much", "Mèze and Helsinki 2025", "april-2025", "2025-04-17 14:31"),
+    ("Pay Attention", "Palermo Workshop 2025", "march-2025", "2025-04-08 09:45"),
+    ("Match Your Energy", "Pyrenees and Helsinki 2025", "february-2025", "2025-02-13 09:45"),
+    ("Know Your Space", "Winter Camp in Felton 2025", "january-2025", "2025-01-31 17:32"),
+    ("It's all about the Body", "Helsinki and Mariehamn 2024", "december-2024", "2024-12-02 17:46"),
+    ("Play Tai Chi", "Palermo, Arezzo and Voiron 2024", "november-2024", "2024-11-30 22:02"),
+    ("Copenhagen, October 2024", "", "october-2024", "2024-10-23 17:05"),
+    ("Sandy Island 2024", "", "sandy-2024", "2024-09-18 15:15"),
+    ("Lapland and Mera 2024", "", "june-2024", "2024-06-20 12:21"),
+    ("Etna Camp 2024", "", "etna-2024", "2024-05-22 12:02"),
+    ("Mèze and Mariehamn, March 2024", "", "march-2024", "2024-04-04 18:22"),
+    ("Helsinki and Palermo, February 2024", "", "february-2024", "2024-02-29 21:05"),
+    ("Modesto and Vermont 2023", "", "modesto-and-vermont-2023", "2024-01-06 14:45"),
+    ("Sandy Island 2023", "", "sandy-2023", "2023-12-12 15:00"),
+    ("European Tour 2023", "", "november-2023", "2023-11-10 16:05"),
+    ("Bosco Falconeria, Harvest of Catarratto", "", "bosco-harvest-2023", "2023-10-27 17:15"),
 ];
 
-/// Where a post is from, as (url, place), when its title doesn't say so:
-/// added to the title for search engines and link previews.
-#[rustfmt::skip]
-const PLACES: &[(&str, &str)] = &[
-    ("study-your-movements", "Helsinki Workshop 2026"),
-    ("dont-think-just-do", "Sandy Island Camp 2026"),
-    ("learn-by-watching", "La Honda Camp 2026"),
-    ("june-2026", "Copenhagen, Lapland and Valsesia 2026"),
-    ("etna-2026", "Etna Camp 2026"),
-    ("april-2026", "Palermo and Mèze 2026"),
-    ("march-2026", "Helsinki and Mariehamn 2026"),
-    ("february-2026", "Pyrenees, Helsinki and Florence 2026"),
-    ("january-2026", "Winter Camp in Felton 2026"),
-    ("december-2025", "Copenhagen, Helsinki and Mariehamn 2025"),
-    ("november-2025", "Palermo, Arezzo and Città di Castello 2025"),
-    ("october-2025", "Helsinki Workshop 2025"),
-    ("sandy-2025", "Sandy Island Camp 2025"),
-    ("la-honda-2025", "La Honda Camp 2025"),
-    ("mera-2025", "Mera Camp 2025"),
-    ("lapland-2025", "Lapland Camp 2025"),
-    ("may-2025", "Copenhagen Workshop 2025"),
-    ("april-2025", "Mèze and Helsinki 2025"),
-    ("march-2025", "Palermo Workshop 2025"),
-    ("february-2025", "Pyrenees and Helsinki 2025"),
-    ("january-2025", "Winter Camp in Felton 2025"),
-    ("december-2024", "Helsinki and Mariehamn 2024"),
-    ("november-2024", "Palermo, Arezzo and Voiron 2024"),
-];
-
-/// The title of the post named `url` for search engines and link previews.
-fn search_title(title: &str, url: &str) -> String {
+/// The title for search engines and link previews, with the place.
+fn search_title(title: &str, place: &str, url: &str) -> String {
     if url == "the-slow-set" {
-        return SLOW_SET_TITLE.to_string();
-    }
-    match PLACES.iter().find(|(post, _)| *post == url) {
-        Some((_, place)) => format!("{title}: {place}"),
-        None => title.to_string(),
+        SLOW_SET_TITLE.to_string()
+    } else if place.is_empty() {
+        title.to_string()
+    } else {
+        format!("{title}: {place}")
     }
 }
 
 fn get_posts() -> Result<Vec<Post>, String> {
     POSTS
         .iter()
-        .map(|&(title, url, published_at)| {
+        .map(|&(title, place, url, published_at)| {
             let published_at = NaiveDateTime::parse_from_str(published_at, "%Y-%m-%d %H:%M")
                 .map_err(|error| {
                     format!("invalid date {published_at:?} for post {url}: {error}")
                 })?;
             Ok(Post {
                 title: title.into(),
+                search_title: search_title(title, place, url),
                 url: url.into(),
                 published_at,
             })
@@ -322,8 +299,6 @@ pub struct PostPage {
     /// The post's text and the extra content under it, for searching.
     pub search_text: SearchText,
     pub description: String,
-    /// The title for search engines and link previews.
-    pub search_title: String,
     /// The first image of the post, for link previews and search results.
     pub image: Option<PostImage>,
     pub previous_link: Option<PostLink>,
@@ -378,7 +353,6 @@ impl PostRepository {
                     content,
                     search_text: SearchText::new(&text),
                     description: description.unwrap_or_else(|| post.title.clone()),
-                    search_title: search_title(&post.title, &post.url),
                     image,
                     next_link,
                     previous_link: None,
@@ -468,16 +442,13 @@ mod tests {
     }
 
     #[test]
-    fn every_place_belongs_to_a_post() {
-        for (url, _) in PLACES {
-            assert!(POSTS.iter().any(|(_, post, _)| post == url), "{url}");
-        }
+    fn search_titles_tell_the_place() {
         assert_eq!(
-            search_title("Do Bigger", "sandy-2025"),
+            search_title("Do Bigger", "Sandy Island Camp 2025", "sandy-2025"),
             "Do Bigger: Sandy Island Camp 2025"
         );
         assert_eq!(
-            search_title("Etna Camp 2024", "etna-2024"),
+            search_title("Etna Camp 2024", "", "etna-2024"),
             "Etna Camp 2024"
         );
     }
