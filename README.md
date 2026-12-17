@@ -105,9 +105,10 @@ way it builds a minified `styles.css`, and resizes the photos to at most
 1200 px without metadata such as GPS locations. The originals stay as they are.
 
 `nix/module.nix` is a NixOS module that runs the site as a hardened systemd
-service, one per instance, listening on 127.0.0.1:3000 by default. Put a
-reverse proxy with TLS, such as nginx, in front: each instance has its
-locations for a virtual host ready (`nginxLocations`). Usage, for example with a
+service, one per instance, listening on 127.0.0.1:3000 by default. With a
+`domain`, nginx serves it there with a Let's Encrypt certificate; without one,
+set `siteUrl` and put a reverse proxy with TLS in front yourself
+(`nginxLocations` has the locations for nginx). Usage, for example with a
 `www` instance and a test copy that search engines don't index, is described
 at the top of the module.
 
