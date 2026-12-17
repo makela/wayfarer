@@ -1643,7 +1643,8 @@ mod tests {
     #[tokio::test]
     async fn responses_have_security_headers() -> TestResult {
         let app = test_app("https://www.example.com", false).await?;
-        for uri in ["/", "/static/styles.css", "/feed.xml", "/no-such-page"] {
+        // Not styles.css, which isn't built yet when the package runs the tests
+        for uri in ["/", "/static/embed-video.js", "/feed.xml", "/no-such-page"] {
             let (headers, _) = fetch(&app, uri).await?;
             for (name, value) in SECURITY_HEADERS {
                 assert_eq!(headers.get(&name), Some(&value), "{name} of {uri}");
