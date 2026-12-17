@@ -875,7 +875,7 @@ async fn post_page(Path(url): Path<String>, State(state): State<AppState>) -> im
             layout(
                 &PageMeta {
                     site_url: &state.site_url,
-                    title: &page.search_title,
+                    title: &page.post.search_title,
                     description: if page.post.url == "the-slow-set" {
                         SLOW_SET_DESCRIPTION
                     } else {
