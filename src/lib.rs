@@ -5,4 +5,5 @@ pub mod mail;
 pub mod newsletter;
 pub mod posts;
 pub mod search;
+pub mod structured;
 pub mod subscribers;

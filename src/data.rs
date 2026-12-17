@@ -566,6 +566,40 @@ pub fn get_sword_names() -> Vec<(&'static str, &'static str, &'static str, &'sta
 
 const SLOW_SET_VIDEO_ID: &str = "mha0hp_cLHE";
 
+/// Title of the slow set's post for search engines and link previews, which
+/// says more than the post's own.
+pub const SLOW_SET_TITLE: &str = "Tai Chi Slow Set: The 89 Movements of the Tung Style";
+
+/// The same for its description.
+pub const SLOW_SET_DESCRIPTION: &str = "Video of the whole Tung style Slow Set, with its \
+    89 movements by name in English, Chinese and pinyin.";
+
+/// The video of a set, as search engines want to know it.
+pub struct SetVideo {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    /// When it was published.
+    pub uploaded: &'static str,
+    /// Its length.
+    pub seconds: u32,
+    /// The movements, from when they start.
+    pub names: Vec<(&'static str, &'static str, &'static str, &'static str)>,
+}
+
+/// The video on the post named `url`, if it has one.
+#[must_use]
+pub fn set_video(url: &str) -> Option<SetVideo> {
+    (url == "the-slow-set").then(|| SetVideo {
+        id: SLOW_SET_VIDEO_ID,
+        title: SLOW_SET_TITLE,
+        description: SLOW_SET_DESCRIPTION,
+        uploaded: "2026-08-18T09:45:59-07:00",
+        seconds: 1801,
+        names: get_slow_set_names(),
+    })
+}
+
 type Term = (&'static str, &'static str, &'static str);
 
 #[expect(clippy::too_many_lines)]

@@ -30,11 +30,12 @@ use tracing::Level;
 use tracing_subscriber::EnvFilter;
 
 use taichiwayfarer::assets;
-use taichiwayfarer::data::get_extra_markup;
+use taichiwayfarer::data::{SLOW_SET_DESCRIPTION, get_extra_markup};
 use taichiwayfarer::db;
 use taichiwayfarer::mail::{self, Encryption, Mailer};
 use taichiwayfarer::newsletter::Newsletter;
 use taichiwayfarer::posts::{Post, PostImage, PostLink, PostRepository};
+use taichiwayfarer::structured;
 use taichiwayfarer::subscribers::{NOTE_LENGTH, Signup, Store, parse_email};
 
 const DEFAULT_SITE_URL: &str = "https://www.taichiwayfarer.com";
@@ -290,8 +291,8 @@ async fn index(State(state): State<AppState>) -> Markup {
     layout(
         &PageMeta {
             site_url: &state.site_url,
-            title: "Posts",
-            description: "In this blog, I share my love of Tai Chi. I hope you enjoy!",
+            title: "A Tai Chi Blog",
+            description: "Stories from Tai Chi camps and workshops around the world, and what I've learned from the masters of the Tung school.",
             path: Some("/"),
             image: None,
             og_type: "website",
@@ -874,8 +875,12 @@ async fn post_page(Path(url): Path<String>, State(state): State<AppState>) -> im
             layout(
                 &PageMeta {
                     site_url: &state.site_url,
-                    title: &page.post.title,
-                    description: &page.description,
+                    title: &page.search_title,
+                    description: if page.post.url == "the-slow-set" {
+                        SLOW_SET_DESCRIPTION
+                    } else {
+                        &page.description
+                    },
                     path: Some(&path),
                     image: page.image.as_ref().map(|image| image.src.as_str()),
                     og_type: "article",
@@ -883,6 +888,7 @@ async fn post_page(Path(url): Path<String>, State(state): State<AppState>) -> im
                     search_query: "",
                 },
                 &html! {
+                    (structured::post(page, &state.site_url))
                     h2 { (page.post.title) }
                     p .date { "Published " (date(&page.post)) }
                     article {
@@ -1776,6 +1782,30 @@ mod tests {
         assert!(post.contains(r#"<a href="/about">About</a>"#));
         let (_, search) = fetch(&app, "/search?q=sword").await?;
         assert!(!search.contains("aria-current"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn posts_tell_search_engines_about_themselves() -> TestResult {
+        let app = test_app("https://example.test", false).await?;
+        let (_, page) = fetch(&app, "/").await?;
+        assert!(page.contains("<title>A Tai Chi Blog ☯ Tai Chi Wayfarer</title>"));
+        // The place in the title, not in the heading
+        let (_, page) = fetch(&app, "/post/sandy-2025").await?;
+        assert!(
+            page.contains("<title>Do Bigger: Sandy Island Camp 2025 ☯ Tai Chi Wayfarer</title>")
+        );
+        assert!(page.contains("<h2>Do Bigger</h2>"));
+        assert!(page.contains(
+            r#""@type":"BlogPosting","headline":"Do Bigger","datePublished":"2025-09-23""#
+        ));
+        assert!(!page.contains("VideoObject"));
+        let (_, page) = fetch(&app, "/post/the-slow-set").await?;
+        assert!(page.contains("The 89 Movements of the Tung Style ☯"));
+        assert!(
+            page.contains(r#"<meta name="description" content="Video of the whole Tung style"#)
+        );
+        assert!(page.contains(r#""@type":"VideoObject""#));
         Ok(())
     }
 

@@ -46,6 +46,9 @@ file the pages link to is missing, and logs which one.
    a restart. Until then it is left out of the posts, the feed, the sitemap and
    search, and its page is not found. In dev mode (`just watch`) scheduled
    posts show up right away. A line commented out there is a draft.
+   If the title doesn't say where the post is from, add the place to `PLACES`
+   there too, for its title in search engines: "Do Bigger: Sandy Island Camp
+   2025".
 3. Put photos in `dist/img` and show them with `![Description](/static/img/photo.jpg)`.
    Full-size photos are fine, they are resized when the package is built.
    The pre-commit hook refuses photos with a GPS location, since the

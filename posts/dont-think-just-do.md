@@ -14,7 +14,7 @@ You can also practice turning your waist to redirect the press away, to block or
 
 ![Sandy Island group picture](/static/img/2026-sandy-island.jpg)
 
-But back to the different places to press. One place is during the double hand push, where you practice turning your waist to the left. After the turn, instead of pushing back toward your partner's lower body, just turn your hands over, make contact with your parner's center and press.
+But back to the different places to press. One place is during the double hand push, where you practice turning your waist to the left. After the turn, instead of pushing back toward your partner's lower body, just turn your hands over, make contact with your partner's center and press.
 
 The rest can be found by practicing *pèng*, *lǚ*, *jǐ* and *àn*. One place is to press instead of pulling, just before your partner even follows your 捋 *lǚ*. Another is to turn a push, 按 *àn*, into a press over your partner's *pèng*. There is also a place to press while changing your steps and pressing on the other side. And you can block a press by pressing first and faster.
 

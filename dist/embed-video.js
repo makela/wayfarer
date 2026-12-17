@@ -21,10 +21,17 @@ function renderVideo(element) {
   }
 }
 
+// Seconds to start the video from, as in the links to its movements that
+// search engines show (?t=47).
+function startTime() {
+  const time = new URLSearchParams(location.search).get("t")
+  return /^\d+$/.test(time) ? `?start=${time}` : ""
+}
+
 function video(id) {
     return `
       <iframe
-        src="https://www.youtube-nocookie.com/embed/${id}"
+        src="https://www.youtube-nocookie.com/embed/${id}${startTime()}"
         title="YouTube video player"
         frameborder="0"
         allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"

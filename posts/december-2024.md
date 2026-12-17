@@ -1,5 +1,5 @@
 
-This year I've repeatedly read this one quate from the grandmaster's book: *"Consciousness is the master of the art. It pervades all activities. When consciousness is present, progress will be rapid. When it is not present, activity will come to a halt. In practicing Tai Ci Chuan one must raise one's consciousness."*
+This year I've repeatedly read this one quote from the grandmaster's book: *"Consciousness is the master of the art. It pervades all activities. When consciousness is present, progress will be rapid. When it is not present, activity will come to a halt. In practicing Tai Ci Chuan one must raise one's consciousness."*
 
 ![Helsinki](/static/img/2024-november-helsinki.jpg)
 
