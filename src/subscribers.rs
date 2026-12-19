@@ -155,6 +155,13 @@ macro_rules! subscriber_columns {
 }
 
 impl Store {
+    /// A transaction that reads and then writes. Taking the write lock at
+    /// once makes another one wait (`busy_timeout`) rather than fail: SQLite
+    /// can't upgrade a reading transaction after someone else has written.
+    async fn begin_writing(&self) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
+        self.pool.begin_with("BEGIN IMMEDIATE").await
+    }
+
     /// The subscribers in the site's database, see `db.rs`.
     #[must_use]
     pub fn new(pool: SqlitePool) -> Self {
@@ -170,7 +177,7 @@ impl Store {
     /// note about themselves, and queues the email to confirm it.
     pub async fn subscribe(&self, email: &str, note: &str, now: DateTime<Utc>) -> Result<Signup> {
         let note: String = note.trim().chars().take(NOTE_LENGTH).collect();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_writing().await?;
         let existing = sqlx::query(
             "SELECT id, confirmed_at, confirmation_sent_at FROM subscribers WHERE email = ?",
         )
@@ -257,7 +264,7 @@ impl Store {
     /// Confirms the sign-up with `token` and tells the owner about it.
     /// Returns the subscriber, or None for an unknown token.
     pub async fn confirm(&self, token: &str, now: DateTime<Utc>) -> Result<Option<Subscriber>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_writing().await?;
         let confirmed = sqlx::query(concat!(
             "UPDATE subscribers SET confirmed_at = ? WHERE token = ? AND confirmed_at IS NULL
              RETURNING ",
@@ -305,7 +312,7 @@ impl Store {
     /// email before the form, and queues a welcome email telling how it
     /// works now. Returns false if the address is already on the list.
     pub async fn import(&self, email: &str, now: DateTime<Utc>) -> Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_writing().await?;
         let id: Option<i64> = sqlx::query_scalar(
             "INSERT INTO subscribers (email, token, created_at, confirmed_at) VALUES (?, ?, ?, ?)
              ON CONFLICT (email) DO NOTHING RETURNING id",
@@ -357,7 +364,7 @@ impl Store {
     /// Marks the post as announced, and, if `send`, queues its email to every
     /// confirmed subscriber. Returns how many emails were queued.
     pub async fn announce(&self, url: &str, send: bool, now: DateTime<Utc>) -> Result<u64> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.begin_writing().await?;
         let new = sqlx::query(
             "INSERT INTO announced_posts (url, announced_at) VALUES (?, ?)
              ON CONFLICT (url) DO NOTHING",
@@ -586,6 +593,28 @@ mod tests {
                 .await?,
             1
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sign_ups_at_the_same_moment_all_succeed() -> TestResult {
+        let dir = std::env::temp_dir().join(format!("wayfarer-signups-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let url = format!("sqlite://{}/test.db", dir.display());
+        let store = std::sync::Arc::new(Store::new(crate::db::open(&url).await?));
+        let now = noon();
+        let mut signups = tokio::task::JoinSet::new();
+        for n in 0..20 {
+            let store = store.clone();
+            signups
+                .spawn(async move { store.subscribe(&format!("{n}@example.com"), "", now).await });
+        }
+        let results = signups.join_all().await;
+        store.pool.close().await;
+        std::fs::remove_dir_all(&dir)?;
+        for result in results {
+            assert_eq!(result?, Signup::ConfirmationQueued);
+        }
         Ok(())
     }
 
