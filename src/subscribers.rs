@@ -17,7 +17,8 @@ const CONFIRMATIONS_PER_HOUR: i64 = 30;
 /// And at most this many a day, well under Gmail's 500, so that a flood of
 /// sign-ups can't keep the posts' emails from going.
 const CONFIRMATIONS_PER_DAY: i64 = 100;
-/// Sign-ups not confirmed in this time are deleted.
+/// Sign-ups not confirmed in this time after their last confirmation
+/// email are deleted.
 pub const UNCONFIRMED_KEPT: Duration = Duration::days(7);
 
 pub type Result<T> = std::result::Result<T, sqlx::Error>;
@@ -430,13 +431,17 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes sign-ups that weren't confirmed in time. Returns how many.
+    /// Deletes sign-ups that weren't confirmed in time after their last
+    /// confirmation email, so a link sent again lasts as long as the first.
+    /// Returns how many.
     pub async fn delete_unconfirmed(&self, now: DateTime<Utc>) -> Result<u64> {
-        let result =
-            sqlx::query("DELETE FROM subscribers WHERE confirmed_at IS NULL AND created_at < ?")
-                .bind(timestamp(now - UNCONFIRMED_KEPT))
-                .execute(&self.pool)
-                .await?;
+        let result = sqlx::query(
+            "DELETE FROM subscribers WHERE confirmed_at IS NULL \
+             AND coalesce(confirmation_sent_at, created_at) < ?",
+        )
+        .bind(timestamp(now - UNCONFIRMED_KEPT))
+        .execute(&self.pool)
+        .await?;
         Ok(result.rows_affected())
     }
 }
@@ -561,6 +566,26 @@ mod tests {
         assert_eq!(store.delete_unconfirmed(now + Duration::days(9)).await?, 1);
         assert_eq!(store.list().await?.len(), 0);
         assert_eq!(store.due(next_day).await?.len(), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_sent_again_lasts_a_week() -> TestResult {
+        let store = Store::in_memory().await?;
+        let now = noon();
+        store.subscribe("a@example.com", "", now).await?;
+        let again = now + Duration::days(6);
+        assert_eq!(
+            store.subscribe("a@example.com", "", again).await?,
+            Signup::ConfirmationQueued
+        );
+        assert_eq!(store.delete_unconfirmed(now + Duration::days(8)).await?, 0);
+        assert_eq!(
+            store
+                .delete_unconfirmed(again + Duration::days(7) + Duration::seconds(1))
+                .await?,
+            1
+        );
         Ok(())
     }
 
