@@ -51,10 +51,38 @@ impl Encryption {
 /// Whether a failed email is worth trying again.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// E.g. the connection failed or the daily limit is reached.
+    /// This email failed for now, e.g. the recipient's server was busy:
+    /// tried again for some days.
     Temporary(String),
-    /// The server refused the email itself, e.g. its address.
+    /// Sending failed for every email, not for this one: the connection,
+    /// the login (e.g. a revoked app password) or the daily limit. Tried
+    /// again until it works, so no email is lost meanwhile.
+    Account(String),
+    /// The server refused the email's recipient, e.g. an address that
+    /// doesn't exist: not tried again.
     Permanent(String),
+}
+
+impl Failure {
+    /// What a failed SMTP send means for the email, by the server's reply
+    /// `code` (none when there was no reply, e.g. the connection failed).
+    fn of_smtp(permanent: bool, code: Option<u16>, text: String) -> Self {
+        // 530, 534 and 535: the login was refused. Gmail answers a reached
+        // daily limit with 550 5.4.5, and policy with 5.7.x.
+        let account =
+            code.is_none_or(|code| matches!(code, 530 | 534 | 535)) || text.contains("5.4.5");
+        // A refused recipient: 550 to 553, except for policy.
+        let recipient = permanent
+            && code.is_some_and(|code| (550..=553).contains(&code))
+            && !text.contains("5.7.");
+        if account {
+            Self::Account(text)
+        } else if recipient {
+            Self::Permanent(text)
+        } else {
+            Self::Temporary(text)
+        }
+    }
 }
 
 impl Mailer {
@@ -80,14 +108,10 @@ impl Mailer {
     pub async fn send(&self, message: Message) -> Result<(), Failure> {
         match self {
             Self::Smtp(smtp) => smtp.send(message).await.map(drop).map_err(|error| {
-                // Gmail answers a reached daily limit with a permanent code
-                // (550 5.4.5), but it passes in a day.
-                let text = error.to_string();
-                if error.is_permanent() && !text.contains("5.4.5") {
-                    Failure::Permanent(text)
-                } else {
-                    Failure::Temporary(text)
-                }
+                let code = error
+                    .status()
+                    .and_then(|code| code.to_string().parse::<u16>().ok());
+                Failure::of_smtp(error.is_permanent(), code, error.to_string())
             }),
             Self::Log => {
                 let to = message
@@ -322,6 +346,70 @@ fn html_page(title: &str, body: &Markup, unsubscribe: Option<String>) -> Markup 
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::Failure;
+
+    fn of(permanent: bool, code: Option<u16>, text: &str) -> Failure {
+        Failure::of_smtp(permanent, code, text.to_string())
+    }
+
+    #[test]
+    fn a_refused_login_or_connection_loses_no_email() {
+        for (permanent, code, text) in [
+            (
+                true,
+                Some(535),
+                "535 5.7.8 Username and Password not accepted",
+            ),
+            (true, Some(530), "530 5.7.0 Authentication Required"),
+            (
+                true,
+                Some(534),
+                "534 5.7.9 Application-specific password required",
+            ),
+            (
+                true,
+                Some(550),
+                "550 5.4.5 Daily user sending limit exceeded",
+            ),
+            (false, None, "Connection refused"),
+        ] {
+            assert!(
+                matches!(of(permanent, code, text), Failure::Account(_)),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_refused_recipient_is_given_up_at_once() {
+        assert!(matches!(
+            of(
+                true,
+                Some(550),
+                "550 5.1.1 The email account does not exist"
+            ),
+            Failure::Permanent(_)
+        ));
+        assert!(matches!(
+            of(true, Some(552), "552 5.2.2 Mailbox full"),
+            Failure::Permanent(_)
+        ));
+        for (permanent, code, text) in [
+            (true, Some(550), "550 5.7.1 Message rejected by policy"),
+            (true, Some(554), "554 5.6.0 Message refused"),
+            (false, Some(421), "421 4.7.0 Try again later"),
+            (false, Some(450), "450 4.2.1 Busy"),
+        ] {
+            assert!(
+                matches!(of(permanent, code, text), Failure::Temporary(_)),
+                "{text}"
+            );
         }
     }
 }
