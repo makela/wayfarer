@@ -855,10 +855,16 @@ async fn privacy(State(state): State<AppState>) -> Markup {
                     "I don't share them with anyone, and I don't track whether you open the emails."
                 }
                 p {
-                    "The list is kept on the server of this blog. The emails are sent through Gmail, so Google handles them too, and Gmail keeps a copy of each sent email."
+                    "The list is kept on the server of this blog. The emails are sent through Gmail, so Google handles them too, and Gmail keeps a copy of each sent email. "
+                    "When you subscribe, I get an email with your address and what you told about yourself."
                 }
                 p {
-                    "You can unsubscribe with the link in any post email, and your address is deleted from the list at once. "
+                    "Like any web server, this blog's server logs the addresses of the visitors' devices and the pages they open, and it logs a subscriber's email address when an email to it fails. "
+                    "The logs are kept for at most 30 days. "
+                    "The server is backed up, encrypted, to a backup service in the EU, and the backups are kept for at most three months."
+                }
+                p {
+                    "You can unsubscribe with the link in any post email, and your address is deleted from the list at once, and from the backups within three months. "
                     "A sign-up that isn't confirmed within a week is deleted too. "
                     "You can also ask me what I have about you, or to correct or delete it, and complain to the data protection authority of your country."
                 }
