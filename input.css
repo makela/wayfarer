@@ -199,6 +199,12 @@ a:hover {
 a {
   @apply text-blue-200;
 }
+/* Within text the colour alone is too close to the text's to tell a link, so
+   there a thin, faint underline, solid under the pointer, as on
+   taichichuan.mobi. */
+main :is(p, article li) a, .require-cookies a {
+  @apply underline decoration-1 underline-offset-[0.2em] decoration-current/25 hover:decoration-current;
+}
 
 p, ul, ol {
   @apply m-6;
