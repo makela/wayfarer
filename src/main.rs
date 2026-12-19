@@ -122,6 +122,8 @@ fn layout(meta: &PageMeta, content: &Markup) -> Markup {
                 link rel="alternate" type="application/rss+xml" title="Subscribe to Posts" href="/feed.xml";
             }
             body {
+                // For the keyboard: past the top bar, seen only when focused.
+                a .skip-link href="#content" { "Skip to the content" }
                 // Page regions, which screen reader users can jump between.
                 header {
                     h1 { a href="/" { "Tai Chi Wayfarer" } }
@@ -146,7 +148,7 @@ fn layout(meta: &PageMeta, content: &Markup) -> Markup {
                         }
                     }
                 }
-                main {
+                main #content tabindex="-1" {
                     (content)
                 }
             }
@@ -507,7 +509,7 @@ async fn cache_static(State(dev): State<bool>, request: Request, next: Next) -> 
 
 /// Signing up for new posts by email, with an optional note about oneself,
 /// on `/subscribe` only, as is the link to the privacy notice. The values and
-/// the error are those of a sign-up that didn't go through.
+/// the error, about the email, are those of a sign-up that didn't go through.
 fn subscribe_form(email: &str, note: &str, error: Option<&str>) -> Markup {
     html! {
         // In a box of its own under the page's introduction and photo.
@@ -515,10 +517,11 @@ fn subscribe_form(email: &str, note: &str, error: Option<&str>) -> Markup {
             fieldset {
                 legend { "New posts by email" }
                 @if let Some(error) = error {
-                    p .form-error role="alert" { (error) }
+                    p .form-error #subscribe-error role="alert" { (error) }
                 }
                 label for="subscribe-email" { "Your email" }
-                input #subscribe-email type="email" name="email" value=(email) required autocomplete="email";
+                input #subscribe-email type="email" name="email" value=(email) required autocomplete="email"
+                    aria-invalid=[error.map(|_| "true")] aria-describedby=[error.map(|_| "subscribe-error")];
                 label for="subscribe-note" { "About you (optional)" }
                 textarea #subscribe-note name="note" rows="3" maxlength=(NOTE_LENGTH)
                     placeholder="Who is your teacher, or what would you like to read about?" { (note) }
@@ -1528,7 +1531,7 @@ mod tests {
             let header = page
                 .find("<header><h1>")
                 .ok_or(format!("no header on {uri}"))?;
-            let main = page.find("<main>").ok_or(format!("no main on {uri}"))?;
+            let main = page.find("<main ").ok_or(format!("no main on {uri}"))?;
             assert!(header < main && page.contains("</main></body>"), "{uri}");
         }
         Ok(())
@@ -1575,7 +1578,7 @@ mod tests {
     async fn search_page_looks_like_post_list() -> TestResult {
         let app = test_app("https://www.example.com", false).await?;
         let (_, page) = fetch(&app, "/search?q=sword").await?;
-        assert!(page.contains("<main><h2>Search</h2><figure class=\"quote\">"));
+        assert!(page.contains("tabindex=\"-1\"><h2>Search</h2><figure class=\"quote\">"));
         assert!(page.contains("Without going outside, you may know the whole world."));
         Ok(())
     }
@@ -1625,6 +1628,38 @@ mod tests {
         let (_, index) = fetch(&app, "/").await?;
         assert!(!index.contains(r#"name="robots""#));
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_keyboard_gets_past_the_top_bar() -> TestResult {
+        let app = test_app("https://www.example.com", false).await?;
+        for uri in ["/", "/post/the-slow-set", "/missing"] {
+            let (_, page) = fetch(&app, uri).await?;
+            assert!(
+                page.contains(
+                    r##"<body><a class="skip-link" href="#content">Skip to the content</a><header>"##
+                ),
+                "{uri}"
+            );
+            assert!(
+                page.contains(r#"<main id="content" tabindex="-1">"#),
+                "{uri}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_refused_email_is_tied_to_its_error() {
+        let tie = r#"aria-invalid="true" aria-describedby="subscribe-error""#;
+        let refused = subscribe_form("anna", "", Some("Please check")).into_string();
+        assert!(refused.contains(tie), "{refused}");
+        assert!(refused.contains(r#"id="subscribe-error" role="alert">Please check"#));
+        assert!(
+            !subscribe_form("", "", None)
+                .into_string()
+                .contains("aria-invalid")
+        );
     }
 
     #[tokio::test]
@@ -2014,7 +2049,7 @@ mod tests {
         let (status, page) = fetch_status(&app, "/subscribe").await?;
         assert_eq!(status, StatusCode::OK);
         assert!(page.contains(concat!(
-            r#"<main><h2>Subscribe</h2><figure class="quote"><blockquote>"#,
+            r#"tabindex="-1"><h2>Subscribe</h2><figure class="quote"><blockquote>"#,
             "A good traveler has no fixed plans and is not intent upon arriving.</blockquote>"
         )));
         assert!(page.contains(
@@ -2126,7 +2161,7 @@ mod tests {
         // A typo: the form again, with what was written.
         let (status, page) = post_form(&app, "/subscribe", "email=a%40&note=%3Cb%3EHi").await?;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(page.contains(r#"<p class="form-error" role="alert">"#));
+        assert!(page.contains(r#"<p class="form-error" id="subscribe-error" role="alert">"#));
         assert!(page.contains(r#"value="a@""#) && page.contains("&lt;b&gt;Hi</textarea>"));
         assert_eq!(store.list().await?.len(), 0);
         Ok(())

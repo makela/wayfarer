@@ -105,6 +105,19 @@ body {
   @apply mx-auto max-w-2xl text-slate-50 bg-slate-900;
 }
 
+/* For the keyboard: past the top bar, seen only when focused. */
+.skip-link:not(:focus) {
+  @apply sr-only;
+}
+.skip-link:focus {
+  @apply fixed top-2 left-2 z-10 rounded-lg bg-blue-200 px-4 py-2 text-slate-900;
+  font-family: 'Inter', sans-serif;
+}
+/* Focused only to go on from there. */
+main:focus {
+  @apply outline-none;
+}
+
 h1, h2 {
   @apply m-4;
 }
