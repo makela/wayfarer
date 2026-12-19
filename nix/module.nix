@@ -228,7 +228,9 @@ let
     lib.nameValuePair "taichiwayfarer-${name}" {
       description = "Tai Chi Wayfarer blog (${name})";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network.target" ];
+      # Online, so that the first emails after a boot don't fail
+      after = [ "network-online.target" ];
+      wants = [ "network-online.target" ];
 
       environment = {
         HOST = instance.host;
@@ -283,6 +285,16 @@ let
         ProtectKernelTunables = true;
         ProtectControlGroups = true;
         ProtectProc = "invisible";
+        ProcSubset = "pid";
+        PrivateUsers = true;
+        # Listens on its port only; connecting out, as to SMTP, isn't binding
+        SocketBindAllow = "tcp:${toString instance.port}";
+        SocketBindDeny = "any";
+        # Not the link-local addresses, as a cloud server's metadata service
+        IPAddressDeny = [
+          "169.254.0.0/16"
+          "fe80::/10"
+        ];
         RestrictAddressFamilies = [
           "AF_INET"
           "AF_INET6"
