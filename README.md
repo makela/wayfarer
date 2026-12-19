@@ -81,9 +81,10 @@ week are deleted. `/privacy`, linked from the form only, tells readers this.
 
 The subscribers are in the site's SQLite database (`DATABASE_URL`, by default
 `sqlite://taichiwayfarer.db`, which git ignores; see `src/db.rs`). The server sends the emails itself
-(`src/newsletter.rs`), by SMTP, e.g. through Gmail. Without `SMTP_HOST`, as in
-development, it only logs them; `RUST_LOG=taichiwayfarer=debug` shows the
-whole email with its links.
+(`src/newsletter.rs`), by SMTP, e.g. through Gmail. Without `SMTP_HOST` it
+takes no sign-ups, and hides the link to the form; in development (`DEV`) it
+takes them but only logs the emails, and `RUST_LOG=taichiwayfarer=debug` shows
+the whole email with its links.
 
 The first time the server runs, it marks the posts published so far as sent
 without sending them.

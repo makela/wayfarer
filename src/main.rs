@@ -55,6 +55,11 @@ struct AppState {
     subscribers: Store,
     /// Wakes the newsletter to send a confirmation email at once.
     wake: Arc<Notify>,
+    /// Whether the site takes sign-ups: only when it sends emails
+    /// (`SMTP_HOST`), or in development, where they're logged. A copy that
+    /// doesn't send them would otherwise keep addresses and ask people to
+    /// check their inbox for nothing.
+    signups: bool,
 }
 
 /// Page details for the document head, search engines and link previews.
@@ -307,10 +312,12 @@ async fn index(State(state): State<AppState>) -> Markup {
                 &header_photo(),
                 &html! {
                     p { "In this blog, I share my love of Tai Chi. I hope you enjoy!" }
-                    p {
-                        "If you'd like to hear when I publish new posts, "
-                        a href="/subscribe" { "subscribe by email" }
-                        ", and I'll send each new one to you."
+                    @if state.signups {
+                        p {
+                            "If you'd like to hear when I publish new posts, "
+                            a href="/subscribe" { "subscribe by email" }
+                            ", and I'll send each new one to you."
+                        }
                     }
                 },
             ))
@@ -607,7 +614,21 @@ fn server_error(state: &AppState, error: &sqlx::Error) -> Response {
 
 /// The page of signing up, linked from the front page.
 async fn subscribe_page(State(state): State<AppState>) -> Response {
+    if !state.signups {
+        return no_signups(&state);
+    }
     signup_page(&state, StatusCode::OK, &subscribe_form("", "", None))
+}
+
+/// The sign-up page of a copy of the site that sends no emails.
+fn no_signups(state: &AppState) -> Response {
+    subscription_page(
+        state,
+        StatusCode::NOT_FOUND,
+        "No Subscriptions Here",
+        None,
+        &html! { p { "This copy of the blog doesn't send emails, so it takes no subscriptions." } },
+    )
 }
 
 /// The page of signing up, with a Lao Tzu quote and a photo as the list of
@@ -650,6 +671,9 @@ async fn subscribe(
     State(state): State<AppState>,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
+    if !state.signups {
+        return no_signups(&state);
+    }
     let field = |name: &str| form.get(name).map_or("", String::as_str);
     let check_inbox = |email: &str| {
         subscription_page(
@@ -1103,8 +1127,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         now: clock(dev),
         subscribers: Store::new(pool),
         wake: Arc::new(Notify::new()),
+        signups: dev || std::env::var("SMTP_HOST").is_ok_and(|host| !host.trim().is_empty()),
     };
-    tracing::info!(site_url = %state.site_url, noindex = state.noindex, dev, "Site settings");
+    tracing::info!(site_url = %state.site_url, noindex = state.noindex, signups = state.signups, dev, "Site settings");
     if dev {
         tracing::info!("Dev mode: showing scheduled posts as published");
     }
@@ -1378,7 +1403,7 @@ mod tests {
         noindex: bool,
         now: fn() -> DateTime<Utc>,
     ) -> TestResult<Router> {
-        test_app_with(site_url, noindex, now, Store::in_memory().await?)
+        test_app_with(site_url, noindex, now, Store::in_memory().await?, true)
     }
 
     /// The app with the given subscribers.
@@ -1387,6 +1412,7 @@ mod tests {
         noindex: bool,
         now: fn() -> DateTime<Utc>,
         subscribers: Store,
+        signups: bool,
     ) -> TestResult<Router> {
         let root = FsPath::new(env!("CARGO_MANIFEST_DIR"));
         assets::init(&root.join("dist"));
@@ -1400,6 +1426,7 @@ mod tests {
             now,
             subscribers,
             wake: Arc::new(Notify::new()),
+            signups,
         };
         Ok(app(state, &root.join("dist"), false))
     }
@@ -1957,6 +1984,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_copy_that_sends_no_emails_takes_no_signups() -> TestResult {
+        let store = Store::in_memory().await?;
+        let app = test_app_with(
+            "https://www.example.com",
+            false,
+            november_1,
+            store.clone(),
+            false,
+        )?;
+        let (_, index) = fetch(&app, "/").await?;
+        assert!(!index.contains("/subscribe"));
+        let (status, page) = fetch_status(&app, "/subscribe").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(page.contains("takes no subscriptions") && !page.contains("subscribe signup"));
+        let (status, _) = post_form(&app, "/subscribe", "email=a%40example.com").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(store.list().await?, []);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn subscribe_form_has_a_page_of_its_own() -> TestResult {
         let app = test_app("https://www.example.com", false).await?;
         let (_, index) = fetch(&app, "/").await?;
@@ -1998,7 +2046,13 @@ mod tests {
     #[tokio::test]
     async fn subscribing_takes_a_confirmation() -> TestResult {
         let store = Store::in_memory().await?;
-        let app = test_app_with("https://www.example.com", false, november_1, store.clone())?;
+        let app = test_app_with(
+            "https://www.example.com",
+            false,
+            november_1,
+            store.clone(),
+            true,
+        )?;
 
         let (status, page) = post_form(
             &app,
@@ -2057,7 +2111,13 @@ mod tests {
     #[tokio::test]
     async fn bad_signups_store_nothing() -> TestResult {
         let store = Store::in_memory().await?;
-        let app = test_app_with("https://www.example.com", false, november_1, store.clone())?;
+        let app = test_app_with(
+            "https://www.example.com",
+            false,
+            november_1,
+            store.clone(),
+            true,
+        )?;
         // A bot fills in the hidden field: thanked, but nothing is kept.
         let (status, page) =
             post_form(&app, "/subscribe", "email=bot%40example.com&website=spam").await?;
@@ -2075,7 +2135,13 @@ mod tests {
     #[tokio::test]
     async fn unsubscribing_deletes_the_address() -> TestResult {
         let store = Store::in_memory().await?;
-        let app = test_app_with("https://www.example.com", false, november_1, store.clone())?;
+        let app = test_app_with(
+            "https://www.example.com",
+            false,
+            november_1,
+            store.clone(),
+            true,
+        )?;
         store.import("a@example.com", Utc::now()).await?;
         let link = format!("/unsubscribe?token={}", store.list().await?[0].token);
         let (_, page) = fetch(&app, &link).await?;
