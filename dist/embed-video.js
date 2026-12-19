@@ -1,8 +1,10 @@
 const storeKey = "acceptCookies"
 
-function acceptCookies() {
+function acceptCookies(element) {
   localStorage.setItem(storeKey, true)
   renderCookieContent()
+  // The button that had the focus is gone: go on from the video
+  element.querySelector("iframe")?.focus()
 }
 
 function renderVideo(element) {
@@ -19,7 +21,7 @@ function renderVideo(element) {
         <a href="https://www.youtube.com/watch?v=${videoId}" target="_blank">YouTube</a>.
       </div>`
     // Not as onclick, which the Content-Security-Policy blocks
-    element.querySelector("button").addEventListener("click", acceptCookies)
+    element.querySelector("button").addEventListener("click", () => acceptCookies(element))
   }
 }
 

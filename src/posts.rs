@@ -292,6 +292,39 @@ fn enhance_images(html: &str, static_dir: &Path) -> Result<String, String> {
     Ok(out)
 }
 
+/// A Chinese character.
+fn is_han(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{20000}'..='\u{3ffff}')
+}
+
+/// Marks the Chinese in a post's HTML as Chinese, with the punctuation within
+/// it, for screen readers to pronounce and browsers to choose the font. Tags
+/// are left as they are, also with Chinese in an image's description.
+fn mark_chinese(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find(|c| c == '<' || is_han(c)) {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        if rest.starts_with('<') {
+            let end = rest.find('>').map_or(rest.len(), |end| end + 1);
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+        } else {
+            let is_chinese = |c: char| {
+                is_han(c) || matches!(c, '\u{3001}'..='\u{303f}' | '\u{ff01}'..='\u{ff65}')
+            };
+            let end = rest.find(|c| !is_chinese(c)).unwrap_or(rest.len());
+            out.push_str(r#"<span lang="zh">"#);
+            out.push_str(&rest[..end]);
+            out.push_str("</span>");
+            rest = &rest[end..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[derive(Clone)]
 pub struct PostPage {
     pub post: Post,
@@ -330,7 +363,7 @@ impl PostRepository {
             let file = post_dir.join(format!("{}.md", post.url));
             let input = fs::read_to_string(&file)
                 .map_err(|error| format!("{}: {error}", file.display()))?;
-            let content = enhance_images(&markdown::to_html(&input), static_dir)
+            let content = enhance_images(&mark_chinese(&markdown::to_html(&input)), static_dir)
                 .map_err(|error| format!("{}: {error}", file.display()))?;
             let (description, mut image) =
                 summarize(&input).map_err(|error| format!("{}: {error}", file.display()))?;
@@ -433,6 +466,17 @@ pub struct SearchHit<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marks_the_chinese_of_a_post() {
+        assert_eq!(
+            mark_chinese("<p>Push hands, 推手 <em>tuīshǒu</em>: 有人若无人。无人若有人。</p>"),
+            "<p>Push hands, <span lang=\"zh\">推手</span> <em>tuīshǒu</em>: \
+             <span lang=\"zh\">有人若无人。无人若有人。</span></p>"
+        );
+        let image = r#"<img src="/a.jpg" alt="推手" /> &lt;"#;
+        assert_eq!(mark_chinese(image), image);
+    }
 
     #[test]
     fn every_post_file_loads() {
