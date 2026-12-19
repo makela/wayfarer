@@ -16,8 +16,10 @@ while IFS= read -r -d '' f; do
     if [ -n "$found" ]; then
         gps+=("$f")
     fi
+# Any image format exiftool reads, in any case (.Jpg too), in any folder
 done < <(git diff --cached --name-only --diff-filter=ACMR -z -- \
-    '*.jpg' '*.jpeg' '*.JPG' '*.JPEG' '*.png' '*.PNG' '*.heic' '*.HEIC' '*.webp' '*.tif' '*.tiff')
+    ':(icase)*.jpg' ':(icase)*.jpeg' ':(icase)*.png' ':(icase)*.heic' ':(icase)*.heif' \
+    ':(icase)*.webp' ':(icase)*.avif' ':(icase)*.gif' ':(icase)*.tif' ':(icase)*.tiff')
 if [ ${#gps[@]} -gt 0 ]; then
     echo "These images contain a GPS location:" >&2
     printf '  %s\n' "${gps[@]}" >&2

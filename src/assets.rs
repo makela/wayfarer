@@ -158,11 +158,16 @@ mod tests {
     #[test]
     fn images_are_formats_the_build_shrinks() -> std::io::Result<()> {
         // nix/package.nix resizes these and removes their metadata, such as
-        // GPS locations. Others would be served as they are.
+        // GPS locations. Others would be served as they are, as would images
+        // in folders under dist/img, which it doesn't go into.
         let img = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/img");
         let mut others = Vec::new();
         for entry in std::fs::read_dir(img)? {
             let path = entry?.path();
+            if path.is_dir() {
+                others.push(path);
+                continue;
+            }
             let extension = path
                 .extension()
                 .and_then(|extension| extension.to_str())
@@ -173,7 +178,7 @@ mod tests {
         }
         assert!(
             others.is_empty(),
-            "convert these to JPEG or PNG: {others:?}"
+            "convert these to JPEG or PNG, directly in dist/img: {others:?}"
         );
         Ok(())
     }
