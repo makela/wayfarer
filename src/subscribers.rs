@@ -419,6 +419,16 @@ impl Store {
         .collect()
     }
 
+    /// Whether an email is still to be sent: unsubscribing deletes the
+    /// subscriber's emails, also while a round is sending the others.
+    pub async fn is_queued(&self, id: i64) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT 1 FROM outbox WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .is_some_and(|one: i64| one == 1))
+    }
+
     /// Removes a sent email, or one given up on, from the outbox.
     pub async fn done(&self, id: i64) -> Result<()> {
         sqlx::query("DELETE FROM outbox WHERE id = ?")
