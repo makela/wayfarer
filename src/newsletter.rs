@@ -136,6 +136,16 @@ impl Newsletter {
                     self.store.done(pending.id).await?;
                     failed += 1;
                 }
+                Err(Failure::Account(error)) => {
+                    // Every email would fail: try again on the next rounds,
+                    // never giving up, so that no subscriber misses a post.
+                    failed += 1;
+                    let minutes = 1i64 << pending.attempts.clamp(0, 6);
+                    let wait = Duration::minutes(minutes).min(LONGEST_RETRY);
+                    tracing::error!(%error, retry_in = %wait, "Can't send any email: check the SMTP login, connection or daily limit");
+                    self.store.retry(pending.id, now + wait).await?;
+                    break;
+                }
                 Err(Failure::Temporary(error)) => {
                     failed += 1;
                     if pending.created_at < timestamp(now - GIVE_UP_AFTER) {
