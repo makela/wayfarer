@@ -72,8 +72,8 @@ pub struct Subscriber {
     pub confirmed_at: Option<String>,
 }
 
-/// What became of a sign-up. The page says the same in every case, so it
-/// doesn't tell who is subscribed.
+/// What became of a sign-up. The page says the same for the first two, and
+/// the limits come before them, so it doesn't tell who is subscribed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Signup {
     /// A confirmation email is on its way.
@@ -178,6 +178,24 @@ impl Store {
     pub async fn subscribe(&self, email: &str, note: &str, now: DateTime<Utc>) -> Result<Signup> {
         let note: String = note.trim().chars().take(NOTE_LENGTH).collect();
         let mut tx = self.begin_writing().await?;
+        // The limits first, so that the page doesn't tell a subscribed
+        // address from others while they're reached.
+        let lately: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM subscribers WHERE confirmation_sent_at > ?")
+                .bind(timestamp(now - Duration::hours(1)))
+                .fetch_one(&mut *tx)
+                .await?;
+        if lately >= CONFIRMATIONS_PER_HOUR {
+            return Ok(Signup::TooMany);
+        }
+        let today: Vec<String> =
+            sqlx::query_scalar("SELECT email FROM subscribers WHERE confirmation_sent_at > ?")
+                .bind(timestamp(now - Duration::days(1)))
+                .fetch_all(&mut *tx)
+                .await?;
+        if i64::try_from(today.len()).unwrap_or(i64::MAX) >= CONFIRMATIONS_PER_DAY {
+            return Ok(Signup::TooMany);
+        }
         let existing = sqlx::query(
             "SELECT id, confirmed_at, confirmation_sent_at FROM subscribers WHERE email = ?",
         )
@@ -205,22 +223,6 @@ impl Store {
             }
             None => None,
         };
-        let lately: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM subscribers WHERE confirmation_sent_at > ?")
-                .bind(timestamp(now - Duration::hours(1)))
-                .fetch_one(&mut *tx)
-                .await?;
-        if lately >= CONFIRMATIONS_PER_HOUR {
-            return Ok(Signup::TooMany);
-        }
-        let today: Vec<String> =
-            sqlx::query_scalar("SELECT email FROM subscribers WHERE confirmation_sent_at > ?")
-                .bind(timestamp(now - Duration::days(1)))
-                .fetch_all(&mut *tx)
-                .await?;
-        if i64::try_from(today.len()).unwrap_or(i64::MAX) >= CONFIRMATIONS_PER_DAY {
-            return Ok(Signup::TooMany);
-        }
         let inbox = mailbox(email);
         if today.iter().any(|other| mailbox(other) == inbox) {
             return Ok(Signup::Unchanged);
@@ -695,6 +697,26 @@ mod tests {
             store.subscribe("x@example.com", "", now).await?,
             Signup::TooMany
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_limit_doesnt_tell_who_is_subscribed() -> TestResult {
+        let store = Store::in_memory().await?;
+        let now = noon();
+        store.import("reader@example.com", now).await?;
+        for n in 0..CONFIRMATIONS_PER_HOUR {
+            store
+                .subscribe(&format!("{n}@example.com"), "", now)
+                .await?;
+        }
+        for email in ["reader@example.com", "new@example.com"] {
+            assert_eq!(
+                store.subscribe(email, "", now).await?,
+                Signup::TooMany,
+                "{email}"
+            );
+        }
         Ok(())
     }
 
