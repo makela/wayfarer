@@ -113,6 +113,11 @@ impl Newsletter {
         };
         let (mut sent, mut failed) = (0, 0);
         for pending in self.store.due(now).await? {
+            // Sending them all takes a while, with the pauses: someone may
+            // have unsubscribed since.
+            if !self.store.is_queued(pending.id).await? {
+                continue;
+            }
             let message = match self.message(&context, &pending) {
                 Ok(Some(message)) => message,
                 Ok(None) => {
@@ -255,6 +260,32 @@ mod tests {
             .lines()
             .find_map(|line| line.strip_prefix("Subject: "))
             .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn who_unsubscribes_while_a_post_goes_out_doesnt_get_it() -> TestResult {
+        let store = Store::in_memory().await?;
+        store.import("first@example.com", october_14()).await?;
+        store.import("second@example.com", october_14()).await?;
+        let stub = AsyncStubTransport::new_ok();
+        let mut newsletter = newsletter(&store, &stub, october_14)?;
+        newsletter.pause = std::time::Duration::from_millis(300);
+        // The welcome emails: the first goes, then the second unsubscribes.
+        let round = tokio::spawn(async move { newsletter.tick(october_14()).await });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let second = store
+            .list()
+            .await?
+            .into_iter()
+            .find(|subscriber| subscriber.email == "second@example.com")
+            .map(|subscriber| subscriber.token)
+            .unwrap_or_default();
+        assert!(store.unsubscribe(&second).await?);
+        round.await??;
+        let emails = sent(&stub).await;
+        assert_eq!(emails.len(), 1);
+        assert_eq!(emails[0].0, "first@example.com");
+        Ok(())
     }
 
     #[tokio::test]
