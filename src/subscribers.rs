@@ -14,6 +14,9 @@ const CONFIRMATION_INTERVAL: Duration = Duration::days(1);
 /// Confirmation emails at most this many an hour in all, to stay well within
 /// the sending limits of the mail account.
 const CONFIRMATIONS_PER_HOUR: i64 = 30;
+/// And at most this many a day, well under Gmail's 500, so that a flood of
+/// sign-ups can't keep the posts' emails from going.
+const CONFIRMATIONS_PER_DAY: i64 = 100;
 /// Sign-ups not confirmed in this time are deleted.
 pub const UNCONFIRMED_KEPT: Duration = Duration::days(7);
 
@@ -41,6 +44,21 @@ fn new_token() -> Result<String> {
 pub fn parse_email(text: &str) -> Option<String> {
     let email = text.trim();
     (email.len() <= 254 && email.parse::<lettre::Address>().is_ok()).then(|| email.to_string())
+}
+
+/// The mailbox an address goes to, for the limit of one confirmation a day:
+/// without a +tag, and Gmail's without dots, as `a.b+1@gmail.com` and
+/// `ab+2@googlemail.com` both go to `ab@gmail.com`'s inbox.
+fn mailbox(email: &str) -> String {
+    let email = email.to_lowercase();
+    let Some((local, domain)) = email.rsplit_once('@') else {
+        return email;
+    };
+    let local = local.split('+').next().unwrap_or(local);
+    match domain {
+        "gmail.com" | "googlemail.com" => format!("{}@gmail.com", local.replace('.', "")),
+        _ => format!("{local}@{domain}"),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +204,18 @@ impl Store {
                 .await?;
         if lately >= CONFIRMATIONS_PER_HOUR {
             return Ok(Signup::TooMany);
+        }
+        let today: Vec<String> =
+            sqlx::query_scalar("SELECT email FROM subscribers WHERE confirmation_sent_at > ?")
+                .bind(timestamp(now - Duration::days(1)))
+                .fetch_all(&mut *tx)
+                .await?;
+        if i64::try_from(today.len()).unwrap_or(i64::MAX) >= CONFIRMATIONS_PER_DAY {
+            return Ok(Signup::TooMany);
+        }
+        let inbox = mailbox(email);
+        if today.iter().any(|other| mailbox(other) == inbox) {
+            return Ok(Signup::Unchanged);
         }
         let id =
             match id {
@@ -552,6 +582,54 @@ mod tests {
         assert_eq!(
             store.subscribe("x@example.com", "", later).await?,
             Signup::ConfirmationQueued
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn addresses_to_the_same_inbox_are_one_mailbox() {
+        for email in ["ab@gmail.com", "a.b+1@gmail.com", "A.B+news@GoogleMail.com"] {
+            assert_eq!(mailbox(email), "ab@gmail.com", "{email}");
+        }
+        assert_eq!(mailbox("a.b+1@example.com"), "a.b@example.com");
+        assert_ne!(mailbox("a.b@example.com"), mailbox("ab@example.com"));
+    }
+
+    #[tokio::test]
+    async fn one_inbox_gets_one_confirmation_a_day() -> TestResult {
+        let store = Store::in_memory().await?;
+        let now = noon();
+        store.subscribe("victim+1@gmail.com", "", now).await?;
+        for other in ["victim+2@gmail.com", "v.i.c.t.i.m@googlemail.com"] {
+            assert_eq!(
+                store.subscribe(other, "", now).await?,
+                Signup::Unchanged,
+                "{other}"
+            );
+        }
+        let next_day = now + Duration::days(1) + Duration::seconds(1);
+        assert_eq!(
+            store.subscribe("victim+2@gmail.com", "", next_day).await?,
+            Signup::ConfirmationQueued
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn signups_are_limited_per_day() -> TestResult {
+        let store = Store::in_memory().await?;
+        let mut now = noon();
+        for n in 0..CONFIRMATIONS_PER_DAY {
+            // Within the hourly limit
+            now += Duration::minutes(5);
+            let signup = store
+                .subscribe(&format!("{n}@example.com"), "", now)
+                .await?;
+            assert_eq!(signup, Signup::ConfirmationQueued, "{n}");
+        }
+        assert_eq!(
+            store.subscribe("x@example.com", "", now).await?,
+            Signup::TooMany
         );
         Ok(())
     }

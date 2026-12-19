@@ -47,7 +47,8 @@ let
   instances = lib.filterAttrs (_: instance: instance.enable) config.services.taichiwayfarer.instances;
 
   listenAddressOf =
-    host: port: if lib.hasInfix ":" host then "[${host}]:${toString port}" else "${host}:${toString port}";
+    host: port:
+    if lib.hasInfix ":" host then "[${host}]:${toString port}" else "${host}:${toString port}";
 
   hostName = lib.types.strMatching "[a-zA-Z0-9.-]+" // {
     description = "host name without https:// or a path, such as www.taichiwayfarer.com";
@@ -121,12 +122,23 @@ let
               "/" = { inherit proxyPass; };
               "= /confirm" = unlogged;
               "= /unsubscribe" = unlogged;
+              # A few sign-ups from one address, then one a minute, so a
+              # script can't send confirmations to inbox after inbox. The
+              # zone is in the http block, see below.
+              "= /subscribe" = {
+                inherit proxyPass;
+                extraConfig = ''
+                  limit_req zone=taichiwayfarer_signups burst=5 nodelay;
+                  limit_req_status 429;
+                '';
+              };
             };
           defaultText = lib.literalExpression ''{ "/".proxyPass = "http://127.0.0.1:3000"; ... }'';
           description = ''
             The instance's nginx locations: everything to the site, the static
             files included, with the confirm and unsubscribe links left out of
-            the access log. For an nginx virtual host:
+            the access log and sign-ups limited per address. For an nginx
+            virtual host:
             locations = config.services.taichiwayfarer.instances.<name>.nginxLocations;
           '';
         };
@@ -313,7 +325,9 @@ let
     '';
 
   # host:port of each instance, to catch two instances on the same port.
-  addresses = lib.mapAttrsToList (_: instance: "${instance.host}:${toString instance.port}") instances;
+  addresses = lib.mapAttrsToList (
+    _: instance: "${instance.host}:${toString instance.port}"
+  ) instances;
 
   # The instances nginx serves, each at its domain
   hosted = lib.filterAttrs (_: instance: instance.domain != null) instances;
@@ -337,19 +351,33 @@ in
       message = "services.taichiwayfarer.instances.${name}.smtp: a user needs a passwordFile.";
     }) instances;
 
-    # Defaults, so that a host can have e.g. a certificate of its own
-    services.nginx = lib.mkIf (hosted != { }) {
-      enable = true;
-      virtualHosts = lib.mkMerge (
-        lib.mapAttrsToList (_: instance: {
-          ${instance.domain} = {
-            enableACME = lib.mkDefault true;
-            forceSSL = lib.mkDefault true;
-            locations = instance.nginxLocations;
-          };
-        }) hosted
-      );
-    };
+    services.nginx = lib.mkMerge [
+      {
+        # The sign-ups' limit in nginxLocations, per client address; only
+        # posting the form counts, not showing it. For a virtual host of
+        # your own too, so whenever there are instances.
+        appendHttpConfig = ''
+          map $request_method $taichiwayfarer_signup_client {
+            POST $binary_remote_addr;
+            default "";
+          }
+          limit_req_zone $taichiwayfarer_signup_client zone=taichiwayfarer_signups:1m rate=1r/m;
+        '';
+      }
+      # Defaults, so that a host can have e.g. a certificate of its own
+      (lib.mkIf (hosted != { }) {
+        enable = true;
+        virtualHosts = lib.mkMerge (
+          lib.mapAttrsToList (_: instance: {
+            ${instance.domain} = {
+              enableACME = lib.mkDefault true;
+              forceSSL = lib.mkDefault true;
+              locations = instance.nginxLocations;
+            };
+          }) hosted
+        );
+      })
+    ];
     networking.firewall.allowedTCPPorts = lib.mkIf (hosted != { }) [
       80
       443
