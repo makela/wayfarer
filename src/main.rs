@@ -27,6 +27,7 @@ use tower_http::{
 };
 use tower_livereload::LiveReloadLayer;
 use tracing::Level;
+use tracing::Span;
 use tracing_subscriber::EnvFilter;
 
 use taichiwayfarer::assets;
@@ -1008,7 +1009,7 @@ fn app(state: AppState, static_dir: &FsPath, dev: bool) -> Router {
         .layer(middleware::from_fn(trim_trailing_slash))
         .layer(
             TraceLayer::new_for_http()
-                .make_span_with(trace::DefaultMakeSpan::new().level(Level::INFO))
+                .make_span_with(request_span)
                 .on_response(trace::DefaultOnResponse::new().level(Level::INFO)),
         )
         .with_state(state);
@@ -1302,6 +1303,13 @@ async fn shutdown_signal() {
         () = terminate => {}
     }
     tracing::info!("Shutdown signal received");
+}
+
+/// A request's log span, with its path but not its query: the confirm and
+/// unsubscribe links' tokens, which anyone reading the logs could use, and
+/// the searches stay out of the logs.
+fn request_span(request: &Request) -> Span {
+    tracing::info_span!("request", method = %request.method(), path = %request.uri().path())
 }
 
 async fn handler_404(State(state): State<AppState>) -> Response {

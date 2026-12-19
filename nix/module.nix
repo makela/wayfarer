@@ -107,11 +107,26 @@ let
         nginxLocations = lib.mkOption {
           type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
           readOnly = true;
-          default."/".proxyPass = "http://${listenAddressOf config.host config.port}";
-          defaultText = lib.literalExpression ''{ "/".proxyPass = "http://127.0.0.1:3000"; }'';
+          default =
+            let
+              proxyPass = "http://${listenAddressOf config.host config.port}";
+              # Their links' tokens would let anyone reading the log
+              # unsubscribe the subscriber
+              unlogged = {
+                inherit proxyPass;
+                extraConfig = "access_log off;";
+              };
+            in
+            {
+              "/" = { inherit proxyPass; };
+              "= /confirm" = unlogged;
+              "= /unsubscribe" = unlogged;
+            };
+          defaultText = lib.literalExpression ''{ "/".proxyPass = "http://127.0.0.1:3000"; ... }'';
           description = ''
             The instance's nginx locations: everything to the site, the static
-            files included. For an nginx virtual host:
+            files included, with the confirm and unsubscribe links left out of
+            the access log. For an nginx virtual host:
             locations = config.services.taichiwayfarer.instances.<name>.nginxLocations;
           '';
         };
