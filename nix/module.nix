@@ -36,7 +36,7 @@
 #
 #   sudo taichiwayfarer-www-subscribers import < emails.txt
 #
-# Without smtp.host, as alt above, the instance only logs its emails.
+# Without smtp.host, as alt above, the instance takes no sign-ups.
 {
   config,
   lib,
