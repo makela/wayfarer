@@ -1384,7 +1384,8 @@ async fn content_photo(
         .try_call(request)
         .await
     {
-        Ok(response) if response.status().is_success() => response.into_response(),
+        // Also "not modified" to a browser that has it already
+        Ok(response) if response.status() != StatusCode::NOT_FOUND => response.into_response(),
         _ => not_found(&state.site_url),
     }
 }
@@ -1582,6 +1583,23 @@ mod tests {
                 .body(Body::empty())?;
             let code = app.clone().oneshot(request).await?.status();
             assert_eq!(code, status, "{}", now());
+            if status == StatusCode::OK {
+                // Loaded again, as when the page is refreshed: not changed.
+                let request = Request::builder()
+                    .uri("/static/img/hall.jpg")
+                    .body(Body::empty())?;
+                let response = app.clone().oneshot(request).await?;
+                let modified = response
+                    .headers()
+                    .get(header::LAST_MODIFIED)
+                    .ok_or("no Last-Modified")?;
+                let again = Request::builder()
+                    .uri("/static/img/hall.jpg")
+                    .header(header::IF_MODIFIED_SINCE, modified)
+                    .body(Body::empty())?;
+                let code = app.clone().oneshot(again).await?.status();
+                assert_eq!(code, StatusCode::NOT_MODIFIED);
+            }
             // A photo in no post, never.
             let (code, _) = fetch_status(&app, "/static/img/unused.jpg").await?;
             assert_eq!(code, StatusCode::NOT_FOUND);
