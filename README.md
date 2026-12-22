@@ -58,6 +58,8 @@ publish a post. In it:
   (`src/extra.rs`).
 - `img/` has the photos the posts show as `/static/img/<photo>`. The site's
   own pictures in `dist/img` come first, so a post can show those too.
+  A photo of `img/` is served only once a post that shows it is published
+  (in dev mode, at once), so a scheduled post's photos aren't out before it.
 
 A post with a time in the future is published when that time comes, without a
 restart. Until then it is left out of the posts, the feed, the sitemap and

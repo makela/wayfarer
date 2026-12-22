@@ -236,6 +236,18 @@ fn document_text(node: &Node, text: &mut String) {
     }
 }
 
+/// The addresses of the local photos in a markdown document, `/static/img/...`.
+fn local_photos(node: &Node, photos: &mut Vec<String>) {
+    if let Node::Image(image) = node
+        && image.url.starts_with("/static/img/")
+    {
+        photos.push(image.url.clone());
+    }
+    for child in node.children().into_iter().flatten() {
+        local_photos(child, photos);
+    }
+}
+
 fn first_image(node: &Node) -> Option<&markdown::mdast::Image> {
     match node {
         Node::Image(image) => Some(image),
@@ -379,6 +391,8 @@ pub struct PostPage {
     pub description: String,
     /// The first image of the post, for link previews and search results.
     pub image: Option<PostImage>,
+    /// The local photos it shows, as `/static/img/photo.jpg`.
+    pub photos: Vec<String>,
     pub previous_link: Option<PostLink>,
     pub next_link: Option<PostLink>,
     /// The content under the post, such as the movements of a set.
@@ -432,6 +446,8 @@ impl PostRepository {
                 .map_err(|error| format!("{}: {error}", file.display()))?;
             let mut text = String::new();
             document_text(&tree, &mut text);
+            let mut photos = Vec::new();
+            local_photos(&tree, &mut photos);
             let extra = Extra::load(&post_dir.join(format!("{}.toml", post.url)))?;
             let extra_markup = extra.markup();
             text.push_str(&html_text(&extra_markup.clone().into_string()));
@@ -443,6 +459,7 @@ impl PostRepository {
                     search_text: SearchText::new(&text),
                     description: description.unwrap_or_else(|| post.title.clone()),
                     image,
+                    photos,
                     next_link,
                     previous_link: None,
                     extra,
@@ -474,6 +491,18 @@ impl PostRepository {
         self.post_map
             .get(url)
             .filter(|page| page.post.is_published(now))
+    }
+
+    /// Whether a post published by `now` shows the photo at `src`, e.g.
+    /// `/static/img/photo.jpg`. Until then, a post's photos aren't shown
+    /// either.
+    #[must_use]
+    pub fn shows_photo(&self, src: &str, now: DateTime<Utc>) -> bool {
+        self.published(now).any(|post| {
+            self.post_map
+                .get(&post.url)
+                .is_some_and(|page| page.photos.iter().any(|photo| photo == src))
+        })
     }
 
     /// Posts published by `now` with a word starting with each word of `query`

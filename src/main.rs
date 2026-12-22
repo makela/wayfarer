@@ -1,7 +1,6 @@
 use axum::{
     Router,
     extract::{Form, Path, Query, Request, State},
-    handler::Handler,
     http::{HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Redirect, Response},
@@ -62,6 +61,8 @@ struct AppState {
     /// doesn't send them would otherwise keep addresses and ask people to
     /// check their inbox for nothing.
     signups: bool,
+    /// The posts' photos, `img/` of the content directory.
+    photo_dir: Arc<FsPath>,
 }
 
 /// Page details for the document head, search engines and link previews.
@@ -1018,11 +1019,7 @@ fn app(state: AppState, files: &Files, dev: bool) -> Router {
     // picture of the same name, see Files::image. Missing files get the same
     // not found page as missing pages.
     let photos = Router::new()
-        .nest_service(
-            "/img",
-            ServeDir::new(files.content_dir.join("img"))
-                .fallback(handler_404.with_state(state.clone())),
-        )
+        .route("/img/{name}", get(content_photo))
         .fallback(handler_404)
         .with_state(state.clone());
     let static_files = Router::new()
@@ -1156,6 +1153,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         subscribers: Store::new(pool),
         wake: Arc::new(Notify::new()),
         signups: dev || std::env::var("SMTP_HOST").is_ok_and(|host| !host.trim().is_empty()),
+        photo_dir: files.content_dir.join("img").into(),
     };
     tracing::info!(site_url = %state.site_url, noindex = state.noindex, signups = state.signups, dev, "Site settings");
     if dev {
@@ -1371,6 +1369,26 @@ fn request_span(request: &Request) -> Span {
     tracing::info_span!("request", method = %request.method(), path = %request.uri().path())
 }
 
+/// A photo of the posts, once a post that shows it is published: before,
+/// or shown by none, as if it weren't there.
+async fn content_photo(
+    Path(name): Path<String>,
+    State(state): State<AppState>,
+    request: Request,
+) -> Response {
+    let src = format!("/static/img/{name}");
+    if !state.posts.shows_photo(&src, (state.now)()) {
+        return not_found(&state.site_url);
+    }
+    match ServeFile::new(state.photo_dir.join(&name))
+        .try_call(request)
+        .await
+    {
+        Ok(response) if response.status().is_success() => response.into_response(),
+        _ => not_found(&state.site_url),
+    }
+}
+
 async fn handler_404(State(state): State<AppState>) -> Response {
     not_found(&state.site_url)
 }
@@ -1453,6 +1471,7 @@ mod tests {
             subscribers,
             wake: Arc::new(Notify::new()),
             signups,
+            photo_dir: files.content_dir.join("img").into(),
         };
         Ok(app(state, &files, false))
     }
@@ -1521,6 +1540,10 @@ mod tests {
             ("/static/posts/sandy-2025.md", StatusCode::NOT_FOUND),
             ("/static/img/../posts.toml", StatusCode::NOT_FOUND),
             ("/static/img/no-such-photo.jpg", StatusCode::NOT_FOUND),
+            // In img/, but in no post
+            ("/static/img/unused.jpg", StatusCode::NOT_FOUND),
+            // In "Study Your Movements", published on November 16
+            ("/static/img/hall.jpg", StatusCode::NOT_FOUND),
         ] {
             let request = Request::builder().uri(uri).body(Body::empty())?;
             let response = app.clone().oneshot(request).await?;
@@ -1534,6 +1557,34 @@ mod tests {
                     "{uri}"
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// After "Study Your Movements", the newest sample post.
+    fn november_17() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, 17, 12, 0, 0)
+            .single()
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_posts_photos_are_shown_once_it_is_published() -> TestResult {
+        for (now, status) in [
+            (november_1 as fn() -> DateTime<Utc>, StatusCode::NOT_FOUND),
+            (november_17, StatusCode::OK),
+            // In dev mode, scheduled posts and their photos show at once.
+            (clock(true), StatusCode::OK),
+        ] {
+            let app = test_app_at("https://www.example.com", false, now).await?;
+            let request = Request::builder()
+                .uri("/static/img/hall.jpg")
+                .body(Body::empty())?;
+            let code = app.clone().oneshot(request).await?.status();
+            assert_eq!(code, status, "{}", now());
+            // A photo in no post, never.
+            let (code, _) = fetch_status(&app, "/static/img/unused.jpg").await?;
+            assert_eq!(code, StatusCode::NOT_FOUND);
         }
         Ok(())
     }
