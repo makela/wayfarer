@@ -7,6 +7,8 @@
 #   services.taichiwayfarer.instances = {
 #     www = {
 #       domain = "www.taichiwayfarer.com";
+#       # The posts, copied there from the content's clone, see the README
+#       contentDir = "/srv/taichiwayfarer-content";
 #       # Gmail with an app password (needs 2-Step Verification on the account)
 #       smtp = {
 #         host = "smtp.gmail.com";
@@ -18,6 +20,7 @@
 #       package = pkgs.callPackage /srv/wayfarer-alt/nix/package.nix { };
 #       port = 3001;
 #       domain = "alt.taichiwayfarer.com";
+#       contentDir = "/srv/taichiwayfarer-content";
 #       noindex = true;
 #     };
 #   };
@@ -68,7 +71,18 @@ let
           type = lib.types.package;
           default = pkgs.callPackage ./package.nix { };
           defaultText = lib.literalExpression "pkgs.callPackage ./package.nix { }";
-          description = "The blog package, including its posts and static files.";
+          description = "The blog package, including its static files.";
+        };
+
+        contentDir = lib.mkOption {
+          type = lib.types.strMatching "/.*";
+          example = "/srv/taichiwayfarer-content";
+          description = ''
+            Directory with the posts (CONTENT_DIR): posts.toml, posts/ and img/,
+            outside the Nix store and not under /home, readable by the group
+            taichiwayfarer. The site reads them when it starts, so restart it
+            after copying new ones there.
+          '';
         };
 
         domain = lib.mkOption {
@@ -237,7 +251,7 @@ let
         PORT = toString instance.port;
         SITE_URL = instance.siteUrl;
         NOINDEX = if instance.noindex then "1" else "0";
-        POST_DIR = "${share}/posts";
+        CONTENT_DIR = instance.contentDir;
         STATIC_DIR = "${share}/dist";
         RUST_LOG = instance.logLevel;
         DATABASE_URL = databaseUrl name;
@@ -265,9 +279,11 @@ let
         ExecStart = lib.getExe instance.package;
         Restart = "on-failure";
 
-        # The server reads from the Nix store, keeps its subscribers in its
-        # state directory, listens on a port and sends emails.
+        # The server reads from the Nix store and the posts, keeps its
+        # subscribers in its state directory, listens on a port and sends
+        # emails.
         DynamicUser = true;
+        SupplementaryGroups = [ "taichiwayfarer" ];
         # Named, so that the subscribers command runs as the same user.
         User = "taichiwayfarer-${name}";
         StateDirectory = "taichiwayfarer-${name}";
@@ -394,6 +410,9 @@ in
       80
       443
     ];
+
+    # Reads the posts.
+    users.groups.taichiwayfarer = { };
 
     systemd.services = lib.mapAttrs' service instances;
     environment.systemPackages = lib.mapAttrsToList subscribersCommand instances;

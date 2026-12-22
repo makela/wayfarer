@@ -1,12 +1,14 @@
-use crate::data::{SLOW_SET_TITLE, get_extra_markup};
+use crate::extra::Extra;
 use crate::search::{Excerpt, SearchText, html_text, query_words};
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use markdown::mdast::Node;
+use maud::Markup;
 use rss::{Guid, Item};
-use std::collections::{BTreeMap, HashMap};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Page descriptions are cut to about the length search engines show.
 const DESCRIPTION_LENGTH: usize = 160;
@@ -23,6 +25,9 @@ pub struct Post {
     pub title: String,
     /// The title for search engines and link previews.
     pub search_title: String,
+    /// The description for search engines and link previews, if not the
+    /// first paragraph.
+    pub search_description: Option<String>,
     pub url: String,
     pub published_at: NaiveDateTime,
 }
@@ -97,78 +102,96 @@ impl PostLink {
     }
 }
 
-/// Published posts as (title, place, url, published at in Helsinki time "YYYY-MM-DD HH:MM").
-/// The place is where the post is from, with the year, for its title in search
-/// engines and link previews: "Do Bigger: Sandy Island Camp 2025". It is empty
-/// when the title already says it, or the post isn't from anywhere.
-/// Note: The last post is first, so prepend new stories!
-#[rustfmt::skip]
-const POSTS: &[(&str, &str, &str, &str)] = &[
-    // ("The Sword Set", "", "the-sword-set", "2026-08-08 08:08"),
-    // ("Chinese Glossary", "", "chinese-glossary", "2026-08-08 08:08"),
-    ("Study Your Movements", "Helsinki Workshop 2026", "study-your-movements", "2026-11-16 17:42"),
-    ("Don't Think — Just Do", "Sandy Island Camp 2026", "dont-think-just-do", "2026-10-24 15:28"),
-    ("Learn by Watching", "La Honda Camp 2026", "learn-by-watching", "2026-10-08 11:41"),
-    ("The Slow Set", "", "the-slow-set", "2026-08-18 19:52"),
-    ("Come to the Center", "Copenhagen, Lapland and Valsesia 2026", "june-2026", "2026-07-05 22:26"),
-    ("Be Aware of Your Body", "Etna Camp 2026", "etna-2026", "2026-05-29 13:17"),
-    ("Remember by Yourself", "Palermo and Mèze 2026", "april-2026", "2026-04-30 16:34"),
-    ("Take Your Time", "Helsinki and Mariehamn 2026", "march-2026", "2026-03-31 16:21"),
-    ("Be a Shadow", "Pyrenees, Helsinki and Florence 2026", "february-2026", "2026-02-28 12:32"),
-    ("Do Your Own Way", "Winter Camp in Felton 2026", "january-2026", "2026-02-11 14:27"),
-    ("Use Your Mind", "Copenhagen, Helsinki and Mariehamn 2025", "december-2025", "2025-12-14 11:44"),
-    ("Practice On Your Own", "Palermo, Arezzo and Città di Castello 2025", "november-2025", "2025-12-03 18:28"),
-    ("Don't Stop", "Helsinki Workshop 2025", "october-2025", "2025-10-20 17:55"),
-    ("Do Bigger", "Sandy Island Camp 2025", "sandy-2025", "2025-09-23 14:05"),
-    ("Always Practice", "La Honda Camp 2025", "la-honda-2025", "2025-09-13 18:08"),
-    ("Together", "Mera Camp 2025", "mera-2025", "2025-07-02 10:44"),
-    ("Don't Do Anything Extra", "Lapland Camp 2025", "lapland-2025", "2025-06-25 20:25"),
-    ("Raise Your Spirit", "Copenhagen Workshop 2025", "may-2025", "2025-06-20 14:22"),
-    ("Don't Teach Too Much", "Mèze and Helsinki 2025", "april-2025", "2025-04-17 14:31"),
-    ("Pay Attention", "Palermo Workshop 2025", "march-2025", "2025-04-08 09:45"),
-    ("Match Your Energy", "Pyrenees and Helsinki 2025", "february-2025", "2025-02-13 09:45"),
-    ("Know Your Space", "Winter Camp in Felton 2025", "january-2025", "2025-01-31 17:32"),
-    ("It's all about the Body", "Helsinki and Mariehamn 2024", "december-2024", "2024-12-02 17:46"),
-    ("Play Tai Chi", "Palermo, Arezzo and Voiron 2024", "november-2024", "2024-11-30 22:02"),
-    ("Copenhagen, October 2024", "", "october-2024", "2024-10-23 17:05"),
-    ("Sandy Island 2024", "", "sandy-2024", "2024-09-18 15:15"),
-    ("Lapland and Mera 2024", "", "june-2024", "2024-06-20 12:21"),
-    ("Etna Camp 2024", "", "etna-2024", "2024-05-22 12:02"),
-    ("Mèze and Mariehamn, March 2024", "", "march-2024", "2024-04-04 18:22"),
-    ("Helsinki and Palermo, February 2024", "", "february-2024", "2024-02-29 21:05"),
-    ("Modesto and Vermont 2023", "", "modesto-and-vermont-2023", "2024-01-06 14:45"),
-    ("Sandy Island 2023", "", "sandy-2023", "2023-12-12 15:00"),
-    ("European Tour 2023", "", "november-2023", "2023-11-10 16:05"),
-    ("Bosco Falconeria, Harvest of Catarratto", "", "bosco-harvest-2023", "2023-10-27 17:15"),
-];
+/// A post as `posts.toml` in the content lists it, see the README.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    title: String,
+    /// Where the post is from, with the year, for its title in search engines
+    /// and link previews: "Do Bigger: Sandy Island Camp 2025". None when the
+    /// title already says it, or the post isn't from anywhere.
+    #[serde(default)]
+    place: String,
+    /// Its name in its address and of its files: `/post/<url>`, `posts/<url>.md`.
+    url: String,
+    /// When it's published, in Helsinki time, "YYYY-MM-DD HH:MM".
+    published: String,
+    /// A title for search engines in place of the title and the place.
+    search_title: Option<String>,
+    /// A description for search engines in place of the first paragraph.
+    search_description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct List {
+    #[serde(default)]
+    post: Vec<Entry>,
+}
 
 /// The title for search engines and link previews, with the place.
-fn search_title(title: &str, place: &str, url: &str) -> String {
-    if url == "the-slow-set" {
-        SLOW_SET_TITLE.to_string()
-    } else if place.is_empty() {
+fn search_title(title: &str, place: &str) -> String {
+    if place.is_empty() {
         title.to_string()
     } else {
         format!("{title}: {place}")
     }
 }
 
-fn get_posts() -> Result<Vec<Post>, String> {
-    POSTS
-        .iter()
-        .map(|&(title, place, url, published_at)| {
-            let published_at = NaiveDateTime::parse_from_str(published_at, "%Y-%m-%d %H:%M")
-                .map_err(|error| {
-                    format!("invalid date {published_at:?} for post {url}: {error}")
-                })?;
-            Ok(Post {
-                title: title.into(),
-                search_title: search_title(title, place, url),
-                url: url.into(),
-                published_at,
-            })
-        })
-        .collect()
+/// The posts of `posts.toml`, as `text`: newest first, each name once, made
+/// of a-z, 0-9 and dashes, and each time one that Helsinki has.
+fn parse_list(text: &str) -> Result<Vec<Post>, String> {
+    let list: List = toml::from_str(text).map_err(|error| error.to_string())?;
+    let mut urls = HashSet::new();
+    let mut posts: Vec<Post> = Vec::new();
+    for entry in list.post {
+        let url = entry.url;
+        let valid_name = !url.is_empty()
+            && url
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !valid_name {
+            return Err(format!(
+                "post {url:?}: use only a-z, 0-9 and dashes in its url"
+            ));
+        }
+        if !urls.insert(url.clone()) {
+            return Err(format!("post {url}: listed twice"));
+        }
+        let published_at = NaiveDateTime::parse_from_str(&entry.published, "%Y-%m-%d %H:%M")
+            .map_err(|error| {
+                format!(
+                    "post {url}: published {:?} is not \"YYYY-MM-DD HH:MM\": {error}",
+                    entry.published
+                )
+            })?;
+        let post = Post {
+            search_title: entry
+                .search_title
+                .unwrap_or_else(|| search_title(&entry.title, &entry.place)),
+            title: entry.title,
+            search_description: entry.search_description,
+            url,
+            published_at,
+        };
+        // Times skipped when clocks go forward in Helsinki
+        if post.published_utc().is_none() {
+            return Err(format!(
+                "post {}: published {} is a time that Helsinki skips",
+                post.url, post.published_at
+            ));
+        }
+        if let Some(newer) = posts.last()
+            && newer.published_at <= post.published_at
+        {
+            return Err(format!(
+                "post {}: list it after {}, which is older: newest first",
+                post.url, newer.url
+            ));
+        }
+        posts.push(post);
+    }
+    Ok(posts)
 }
 
 /// Collects the plain text of a markdown node, without formatting.
@@ -262,10 +285,33 @@ fn summarize(input: &str) -> Result<(Option<String>, Option<PostImage>), String>
     Ok((description, image))
 }
 
-/// Adds the size of each local image (`/static/...`, read from `static_dir`)
-/// to its `<img>` tag, so the text doesn't jump while photos load, and lets
-/// all but the first image load only when scrolled into view.
-fn enhance_images(html: &str, static_dir: &Path) -> Result<String, String> {
+/// Where the site's static files and the photos of the posts are.
+pub struct Files<'a> {
+    /// The site's own, served under `/static/`.
+    pub static_dir: &'a Path,
+    /// The posts, their list and their photos, which are served under
+    /// `/static/img/` too, if the site has no picture of the same name.
+    pub content_dir: &'a Path,
+}
+
+impl Files<'_> {
+    /// The file of a local image, e.g. `/static/img/photo.jpg`; none for an
+    /// image on another site.
+    #[must_use]
+    pub fn image(&self, src: &str) -> Option<PathBuf> {
+        let path = src.strip_prefix("/static/")?;
+        let file = self.static_dir.join(path);
+        if !file.exists() && path.starts_with("img/") {
+            return Some(self.content_dir.join(path));
+        }
+        Some(file)
+    }
+}
+
+/// Adds the size of each local image (see [`Files::image`]) to its `<img>`
+/// tag, so the text doesn't jump while photos load, and lets all but the
+/// first image load only when scrolled into view.
+fn enhance_images(html: &str, files: &Files) -> Result<String, String> {
     const IMG: &str = "<img src=\"";
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
@@ -275,8 +321,7 @@ fn enhance_images(html: &str, static_dir: &Path) -> Result<String, String> {
         rest = &rest[start + IMG.len()..];
         let src = &rest[..rest.find('"').ok_or("unterminated <img> src")?];
         out.push_str("<img");
-        if let Some(path) = src.strip_prefix("/static/") {
-            let file = static_dir.join(path);
+        if let Some(file) = files.image(src) {
             let size = imagesize::size(&file)
                 .map_err(|error| format!("image {}: {error}", file.display()))?;
             write!(out, r#" width="{}" height="{}""#, size.width, size.height)
@@ -336,6 +381,10 @@ pub struct PostPage {
     pub image: Option<PostImage>,
     pub previous_link: Option<PostLink>,
     pub next_link: Option<PostLink>,
+    /// The content under the post, such as the movements of a set.
+    pub extra: Extra,
+    /// The same as shown.
+    pub extra_markup: Markup,
 }
 
 #[derive(Clone)]
@@ -345,10 +394,16 @@ pub struct PostRepository {
 }
 
 impl PostRepository {
-    /// Loads the posts from `post_dir`. Images they refer to under `/static/`
-    /// must exist in `static_dir`.
-    pub fn new(post_dir: &Path, static_dir: &Path) -> Result<Self, String> {
-        let post_list = get_posts()?;
+    /// Loads the posts listed in `posts.toml` of the content directory, with
+    /// their markdown and extra content from `posts/` there. Images they show
+    /// must exist, see [`Files::image`].
+    pub fn new(files: &Files) -> Result<Self, String> {
+        let list = files.content_dir.join("posts.toml");
+        let post_list = fs::read_to_string(&list)
+            .map_err(|error| error.to_string())
+            .and_then(|text| parse_list(&text))
+            .map_err(|error| format!("{}: {error}", list.display()))?;
+        let post_dir = files.content_dir.join("posts");
         let mut post_map: HashMap<String, PostPage> = HashMap::new();
         let mut next_link: Option<PostLink> = None;
         for post in post_list.clone() {
@@ -363,22 +418,23 @@ impl PostRepository {
             let file = post_dir.join(format!("{}.md", post.url));
             let input = fs::read_to_string(&file)
                 .map_err(|error| format!("{}: {error}", file.display()))?;
-            let content = enhance_images(&mark_chinese(&markdown::to_html(&input)), static_dir)
+            let content = enhance_images(&mark_chinese(&markdown::to_html(&input)), files)
                 .map_err(|error| format!("{}: {error}", file.display()))?;
             let (description, mut image) =
                 summarize(&input).map_err(|error| format!("{}: {error}", file.display()))?;
             if let Some(image) = &mut image {
-                image.size = image
-                    .src
-                    .strip_prefix("/static/")
-                    .and_then(|path| imagesize::size(static_dir.join(path)).ok())
+                image.size = files
+                    .image(&image.src)
+                    .and_then(|file| imagesize::size(file).ok())
                     .map(|size| (size.width, size.height));
             }
             let tree = markdown::to_mdast(&input, &markdown::ParseOptions::default())
                 .map_err(|error| format!("{}: {error}", file.display()))?;
             let mut text = String::new();
             document_text(&tree, &mut text);
-            text.push_str(&html_text(&get_extra_markup(&post.url).into_string()));
+            let extra = Extra::load(&post_dir.join(format!("{}.toml", post.url)))?;
+            let extra_markup = extra.markup();
+            text.push_str(&html_text(&extra_markup.clone().into_string()));
             post_map.insert(
                 post.url.clone(),
                 PostPage {
@@ -389,6 +445,8 @@ impl PostRepository {
                     image,
                     next_link,
                     previous_link: None,
+                    extra,
+                    extra_markup,
                 },
             );
             next_link = Some(PostLink {
@@ -464,8 +522,20 @@ pub struct SearchHit<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The site's files with the sample posts of tests/content.
+    pub(crate) fn sample_files() -> Files<'static> {
+        Files {
+            static_dir: Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/dist")),
+            content_dir: Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/content")),
+        }
+    }
+
+    pub(crate) fn sample_posts() -> Result<PostRepository, String> {
+        PostRepository::new(&sample_files())
+    }
 
     #[test]
     fn marks_the_chinese_of_a_post() {
@@ -479,35 +549,112 @@ mod tests {
     }
 
     #[test]
-    fn every_post_file_loads() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let result = PostRepository::new(&root.join("posts"), &root.join("dist"));
+    fn the_sample_posts_load() {
+        let result = sample_posts();
         assert!(result.is_ok(), "{:?}", result.err());
     }
 
     #[test]
-    fn search_titles_tell_the_place() {
+    fn search_titles_tell_the_place() -> Result<(), String> {
+        let posts = parse_list(
+            r#"
+            [[post]]
+            title = "Do Bigger"
+            place = "Sandy Island Camp 2025"
+            url = "sandy-2025"
+            published = "2025-09-23 14:05"
+
+            [[post]]
+            title = "The Slow Set"
+            url = "the-slow-set"
+            published = "2024-08-18 19:52"
+            search_title = "Tai Chi Slow Set"
+
+            [[post]]
+            title = "Etna Camp 2024"
+            url = "etna-2024"
+            published = "2024-05-22 12:02"
+            "#,
+        )?;
+        let titles: Vec<&str> = posts
+            .iter()
+            .map(|post| post.search_title.as_str())
+            .collect();
         assert_eq!(
-            search_title("Do Bigger", "Sandy Island Camp 2025", "sandy-2025"),
-            "Do Bigger: Sandy Island Camp 2025"
+            titles,
+            [
+                "Do Bigger: Sandy Island Camp 2025",
+                "Tai Chi Slow Set",
+                "Etna Camp 2024"
+            ]
         );
-        assert_eq!(
-            search_title("Etna Camp 2024", "", "etna-2024"),
-            "Etna Camp 2024"
-        );
+        Ok(())
+    }
+
+    fn list_of(posts: &[(&str, &str)]) -> String {
+        let mut list = String::new();
+        for (url, published) in posts {
+            let _ = writeln!(
+                list,
+                "[[post]]\ntitle = \"T\"\nurl = \"{url}\"\npublished = \"{published}\""
+            );
+        }
+        list
     }
 
     #[test]
-    fn every_post_date_is_valid() -> Result<(), String> {
-        for post in get_posts()? {
-            // Fails for times skipped when clocks go forward in Helsinki
-            assert!(
-                post.to_item("https://example.com").pub_date.is_some(),
-                "{} has no valid Helsinki time",
-                post.url
-            );
+    fn the_list_is_newest_first_with_each_post_once() -> Result<(), String> {
+        let ok = list_of(&[("b", "2026-02-01 10:00"), ("a", "2026-01-01 10:00")]);
+        assert_eq!(parse_list(&ok)?.len(), 2);
+        for wrong in [
+            // Oldest first
+            list_of(&[("a", "2026-01-01 10:00"), ("b", "2026-02-01 10:00")]),
+            // The same time
+            list_of(&[("a", "2026-01-01 10:00"), ("b", "2026-01-01 10:00")]),
+            // Twice
+            list_of(&[("a", "2026-02-01 10:00"), ("a", "2026-01-01 10:00")]),
+            // Not a name of a file
+            list_of(&[("../a", "2026-01-01 10:00")]),
+            list_of(&[("A", "2026-01-01 10:00")]),
+            list_of(&[("", "2026-01-01 10:00")]),
+            // Not a time
+            list_of(&[("a", "2026-01-01")]),
+            // Clocks go forward from 3 to 4 in Helsinki that night.
+            list_of(&[("a", "2026-03-29 03:30")]),
+            // A misspelled key
+            ok.replace("published", "publish"),
+        ] {
+            assert!(parse_list(&wrong).is_err(), "{wrong}");
         }
+        // Without posts, as a new content directory.
+        assert_eq!(parse_list("")?.len(), 0);
         Ok(())
+    }
+
+    #[test]
+    fn a_missing_file_is_named() -> Result<(), String> {
+        let files = Files {
+            static_dir: Path::new("/no/such/dist"),
+            content_dir: Path::new("/no/such/content"),
+        };
+        let error = PostRepository::new(&files).err().ok_or("loaded")?;
+        assert!(error.contains("/no/such/content/posts.toml"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn photos_are_the_sites_or_the_contents() {
+        let files = sample_files();
+        let site = files.static_dir.join("img/rss.png");
+        let content = files.content_dir.join("img/canyon.jpg");
+        assert_eq!(files.image("/static/img/rss.png"), Some(site));
+        assert_eq!(files.image("/static/img/canyon.jpg"), Some(content));
+        // Only photos come from the content.
+        assert_eq!(
+            files.image("/static/posts.toml"),
+            Some(files.static_dir.join("posts.toml"))
+        );
+        assert_eq!(files.image("https://example.com/a.jpg"), None);
     }
 
     #[test]
@@ -525,11 +672,12 @@ mod tests {
 
     #[test]
     fn images_get_size_and_lazy_loading() -> Result<(), String> {
-        let static_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
+        let files = sample_files();
+        let static_dir = files.static_dir;
         let html = markdown::to_html(
             "![RSS](/static/img/rss.png)\n\n![Cup](/static/img/kofi-cup.png)\n\n![Ext](https://example.com/a.jpg)",
         );
-        let html = enhance_images(&html, &static_dir)?;
+        let html = enhance_images(&html, &files)?;
         let cup =
             imagesize::size(static_dir.join("img/kofi-cup.png")).map_err(|e| e.to_string())?;
         let rss = imagesize::size(static_dir.join("img/rss.png")).map_err(|e| e.to_string())?;
@@ -556,14 +704,8 @@ mod tests {
 
     #[test]
     fn missing_image_is_an_error() {
-        let static_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
         let html = markdown::to_html("![Typo](/static/img/no-such-photo.jpg)");
-        assert!(enhance_images(&html, &static_dir).is_err());
-    }
-
-    fn repository() -> Result<PostRepository, String> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        PostRepository::new(&root.join("posts"), &root.join("dist"))
+        assert!(enhance_images(&html, &sample_files()).is_err());
     }
 
     fn found(repository: &PostRepository, query: &str) -> Vec<String> {
@@ -576,7 +718,7 @@ mod tests {
 
     #[test]
     fn search_finds_posts_by_text_title_and_extra_content() -> Result<(), String> {
-        let posts = repository()?;
+        let posts = sample_posts()?;
         // In the movement names under the post, not in its markdown.
         assert!(found(&posts, "single whip").contains(&"the-slow-set".to_string()));
         // Accents don't matter, and the excerpt keeps them. The phrase ranks first.
@@ -598,7 +740,7 @@ mod tests {
 
     #[test]
     fn scheduled_posts_stay_hidden_until_published() -> Result<(), String> {
-        let posts = repository()?;
+        let posts = sample_posts()?;
         let newest = posts.post_list.first().ok_or("no posts")?;
         // A minute before the newest post's time, and at it.
         let at = chrono_tz::Europe::Helsinki
@@ -631,7 +773,7 @@ mod tests {
 
     #[test]
     fn search_puts_title_matches_first() -> Result<(), String> {
-        let posts = repository()?;
+        let posts = sample_posts()?;
         let urls = found(&posts, "slow set");
         assert_eq!(
             urls.first().map(String::as_str),
@@ -648,29 +790,5 @@ mod tests {
         let description = truncate(text.trim(), DESCRIPTION_LENGTH);
         assert!(description.chars().count() <= DESCRIPTION_LENGTH);
         assert!(description.ends_with("word…"), "{description}");
-    }
-
-    #[test]
-    fn post_urls_are_unique() -> Result<(), String> {
-        let posts = get_posts()?;
-        let mut seen = std::collections::HashSet::new();
-        for post in &posts {
-            assert!(seen.insert(&post.url), "duplicate post url {}", post.url);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn posts_are_sorted_newest_first() -> Result<(), String> {
-        let posts = get_posts()?;
-        for pair in posts.windows(2) {
-            assert!(
-                pair[0].published_at > pair[1].published_at,
-                "{} must be newer than {}",
-                pair[0].url,
-                pair[1].url
-            );
-        }
-        Ok(())
     }
 }

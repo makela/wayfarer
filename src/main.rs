@@ -31,15 +31,17 @@ use tracing::Span;
 use tracing_subscriber::EnvFilter;
 
 use taichiwayfarer::assets;
-use taichiwayfarer::data::{SLOW_SET_DESCRIPTION, get_extra_markup};
 use taichiwayfarer::db;
 use taichiwayfarer::mail::{self, Encryption, Mailer};
 use taichiwayfarer::newsletter::Newsletter;
-use taichiwayfarer::posts::{Post, PostImage, PostLink, PostRepository};
+use taichiwayfarer::posts::{Files, Post, PostImage, PostLink, PostRepository};
 use taichiwayfarer::structured;
 use taichiwayfarer::subscribers::{NOTE_LENGTH, Signup, Store, parse_email};
 
 const DEFAULT_SITE_URL: &str = "https://www.taichiwayfarer.com";
+
+/// The content's clone next to the site's, for development.
+const DEFAULT_CONTENT_DIR: &str = "../wayfarer-content";
 
 #[derive(Clone)]
 struct AppState {
@@ -951,17 +953,16 @@ async fn post_page(Path(url): Path<String>, State(state): State<AppState>) -> im
                 .next_link
                 .as_ref()
                 .filter(|next| state.posts.published_page(&next.url, now).is_some());
-            let extra_markup = get_extra_markup(&page.post.url);
             let path = page.post.path();
             layout(
                 &PageMeta {
                     site_url: &state.site_url,
                     title: &page.post.search_title,
-                    description: if page.post.url == "the-slow-set" {
-                        SLOW_SET_DESCRIPTION
-                    } else {
-                        &page.description
-                    },
+                    description: page
+                        .post
+                        .search_description
+                        .as_deref()
+                        .unwrap_or(&page.description),
                     path: Some(&path),
                     image: page.image.as_ref().map(|image| image.src.as_str()),
                     og_type: "article",
@@ -974,7 +975,7 @@ async fn post_page(Path(url): Path<String>, State(state): State<AppState>) -> im
                     p .date { "Published " (date(&page.post)) }
                     article {
                         (PreEscaped(&page.content))
-                        (extra_markup)
+                        (page.extra_markup)
                     }
                     // At the end of the story, where readers look for what's next.
                     nav .more-stories aria-label="More stories" {
@@ -1010,14 +1011,22 @@ async fn trim_trailing_slash(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-fn app(state: AppState, static_dir: &FsPath, dev: bool) -> Router {
+fn app(state: AppState, files: &Files, dev: bool) -> Router {
     let noindex = state.noindex;
-    let static_files = Router::new()
-        // Missing files get the same not found page as missing pages.
+    let static_dir = files.static_dir;
+    // The posts' photos are under /static/img/ too, where the site has no
+    // picture of the same name, see Files::image. Missing files get the same
+    // not found page as missing pages.
+    let photos = Router::new()
         .nest_service(
-            "/static",
-            ServeDir::new(static_dir).not_found_service(handler_404.with_state(state.clone())),
+            "/img",
+            ServeDir::new(files.content_dir.join("img"))
+                .fallback(handler_404.with_state(state.clone())),
         )
+        .fallback(handler_404)
+        .with_state(state.clone());
+    let static_files = Router::new()
+        .nest_service("/static", ServeDir::new(static_dir).fallback(photos))
         .route_service(
             &format!("/{}", assets::ICO_ICON),
             ServeFile::new(static_dir.join(assets::ICO_ICON)),
@@ -1098,7 +1107,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let post_dir = std::env::var("POST_DIR").unwrap_or("posts".to_string());
+    let content_dir = std::env::var("CONTENT_DIR").unwrap_or(DEFAULT_CONTENT_DIR.to_string());
     let static_dir = std::env::var("STATIC_DIR").unwrap_or("dist".to_string());
     let static_dir = FsPath::new(&static_dir);
     // A wrong STATIC_DIR would otherwise serve pages without styles or images.
@@ -1113,10 +1122,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into());
     }
     assets::init(static_dir);
-    let posts = PostRepository::new(FsPath::new(&post_dir), static_dir).map_err(|error| {
-        tracing::error!(%error, "Failed to load posts");
+    let files = Files {
+        static_dir,
+        content_dir: FsPath::new(&content_dir),
+    };
+    let posts = PostRepository::new(&files).map_err(|error| {
+        tracing::error!(%error, "Failed to load posts, check CONTENT_DIR");
         error
     })?;
+    let published = posts.published(Utc::now()).count();
+    tracing::info!(
+        content_dir,
+        posts = posts.post_list.len(),
+        published,
+        "Loaded the posts"
+    );
+    // `taichiwayfarer check`: only whether the posts load, e.g. before
+    // copying them to the server.
+    if args.first().is_some_and(|command| command == "check") {
+        return Ok(());
+    }
     let site_url = std::env::var("SITE_URL").unwrap_or(DEFAULT_SITE_URL.to_string());
     let dev = env_flag("DEV");
     let pool = db::open(&database_url).await.map_err(|error| {
@@ -1142,7 +1167,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })?;
     tokio::spawn(newsletter.run(state.wake.clone()));
 
-    serve(app(state, static_dir, dev), dev).await
+    serve(app(state, &files, dev), dev).await
 }
 
 /// Serves the site until Ctrl-C or SIGTERM.
@@ -1419,11 +1444,9 @@ mod tests {
     ) -> TestResult<Router> {
         let root = FsPath::new(env!("CARGO_MANIFEST_DIR"));
         assets::init(&root.join("dist"));
+        let files = sample_files();
         let state = AppState {
-            posts: Arc::new(PostRepository::new(
-                &root.join("posts"),
-                &root.join("dist"),
-            )?),
+            posts: Arc::new(PostRepository::new(&files)?),
             site_url: site_url.into(),
             noindex,
             now,
@@ -1431,7 +1454,15 @@ mod tests {
             wake: Arc::new(Notify::new()),
             signups,
         };
-        Ok(app(state, &root.join("dist"), false))
+        Ok(app(state, &files, false))
+    }
+
+    /// The site's files with the sample posts of tests/content.
+    fn sample_files() -> Files<'static> {
+        Files {
+            static_dir: FsPath::new(concat!(env!("CARGO_MANIFEST_DIR"), "/dist")),
+            content_dir: FsPath::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/content")),
+        }
     }
 
     async fn fetch(app: &Router, uri: &str) -> TestResult<(HeaderMap, String)> {
@@ -1479,6 +1510,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn post_photos_are_served_from_the_content() -> TestResult {
+        let app = test_app("https://www.example.com", false).await?;
+        for (uri, status) in [
+            // The site's own picture and a post's photo
+            ("/static/img/rss.png", StatusCode::OK),
+            ("/static/img/canyon.jpg", StatusCode::OK),
+            // Nothing else of the content
+            ("/static/posts.toml", StatusCode::NOT_FOUND),
+            ("/static/posts/sandy-2025.md", StatusCode::NOT_FOUND),
+            ("/static/img/../posts.toml", StatusCode::NOT_FOUND),
+            ("/static/img/no-such-photo.jpg", StatusCode::NOT_FOUND),
+        ] {
+            let request = Request::builder().uri(uri).body(Body::empty())?;
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(response.status(), status, "{uri}");
+            let cached = response.headers().contains_key(header::CACHE_CONTROL);
+            assert_eq!(cached, status == StatusCode::OK, "{uri}");
+            if status == StatusCode::NOT_FOUND {
+                let body = to_bytes(response.into_body(), usize::MAX).await?;
+                assert!(
+                    String::from_utf8(body.to_vec())?.contains("<h2>Not Found</h2>"),
+                    "{uri}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn every_post_link_resolves() -> TestResult {
         // post_path formats the links and the router's patterns serve them, so
         // following every link on the index checks that the two agree.
@@ -1490,7 +1550,8 @@ mod tests {
             .filter_map(|rest| rest.split('"').next())
             .filter(|href| href.starts_with("/post/"))
             .collect();
-        assert!(links.len() > 30, "{links:?}");
+        // The sample posts published by November 1.
+        assert_eq!(links.len(), 6, "{links:?}");
         for link in links {
             let request = Request::builder().uri(link).body(Body::empty())?;
             let response = app.clone().oneshot(request).await?;
@@ -1595,13 +1656,13 @@ mod tests {
         let (_, page) = fetch(&app, "/search?q=sword").await?;
         let tag = photo(&page).ok_or("no photo")?;
         assert!(
-            tag.contains(r#"src="/static/img/2026-utah-canyon.jpg" alt="Canyons in Utah" width=""#),
+            tag.contains(r#"src="/static/img/canyon.jpg" alt="Canyons in Utah" width=""#),
             "{tag}"
         );
         // "The Slow Set" comes first but has no photo, so the next result's.
         let (_, page) = fetch(&app, "/search?q=single+whip").await?;
         let tag = photo(&page).ok_or("no photo")?;
-        assert!(tag.contains("2025-november-copenhagen.jpg"), "{tag}");
+        assert!(tag.contains("copenhagen.jpg"), "{tag}");
         // Nothing found: the photo of the post list.
         let (_, page) = fetch(&app, "/search?q=qwertyuiop").await?;
         let tag = photo(&page).ok_or("no photo")?;
@@ -1698,7 +1759,7 @@ mod tests {
         let pinyin = page
             .matches(r#"<div class="pinyin" lang="zh-Latn-pinyin">"#)
             .count();
-        assert!(characters > 50, "{characters}");
+        assert_eq!(characters, 5);
         assert_eq!(characters, pinyin);
         assert_eq!(page.matches(r#"<div class="characters">"#).count(), 0);
         Ok(())
@@ -1784,8 +1845,7 @@ mod tests {
 
     #[test]
     fn dev_mode_shows_scheduled_posts() -> TestResult {
-        let root = FsPath::new(env!("CARGO_MANIFEST_DIR"));
-        let posts = PostRepository::new(&root.join("posts"), &root.join("dist"))?;
+        let posts = PostRepository::new(&sample_files())?;
         // In dev mode every post counts as published, however far ahead it is.
         assert_eq!(
             posts.published(clock(true)()).count(),

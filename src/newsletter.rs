@@ -201,7 +201,6 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use lettre::transport::stub::AsyncStubTransport;
-    use std::path::Path;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -227,17 +226,13 @@ mod tests {
         stub: &AsyncStubTransport,
         clock: fn() -> DateTime<Utc>,
     ) -> Result<Newsletter, Box<dyn std::error::Error>> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         Ok(Newsletter {
             store: store.clone(),
             mailer: Mailer::Stub(stub.clone()),
             from: crate::mail::DEFAULT_FROM.parse()?,
             owner: "owner@example.com".parse()?,
             site_url: "https://www.example.com".into(),
-            posts: Arc::new(PostRepository::new(
-                &root.join("posts"),
-                &root.join("dist"),
-            )?),
+            posts: Arc::new(crate::posts::tests::sample_posts()?),
             clock,
             pause: std::time::Duration::ZERO,
         })

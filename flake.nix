@@ -27,6 +27,14 @@
       {
         packages.default = callPackage ./nix/package.nix { craneLib = (crane.mkLib pkgs).overrideToolchain rustOf; };
 
+        # Checks the posts and makes their photos ready, see nix/prepare-content.nix
+        packages.prepare-content = callPackage ./nix/prepare-content.nix {
+          site = self.packages.${system}.default;
+        };
+
+        # The module in a virtual machine, see nix/test.nix
+        checks.module = import ./nix/test.nix { inherit pkgs self; };
+
         devShells.default = mkShell {
           shellHook = ''
             # Use the versioned hooks in .githooks (cargo fmt check before commit)
@@ -40,6 +48,7 @@
             watchman
             tailwindcss_4
             exiftool
+            vips
           ];
         };
       }

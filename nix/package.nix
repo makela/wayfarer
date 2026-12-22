@@ -1,9 +1,9 @@
-# The blog server with its posts and static files, ready to run:
-#   POST_DIR=$out/share/taichiwayfarer/posts
+# The blog server with its static files, ready to run with the posts of a
+# content directory (CONTENT_DIR, see the README):
 #   STATIC_DIR=$out/share/taichiwayfarer/dist
 #
 # Crane builds the cargo dependencies in their own derivation, so changing the
-# blog's code, posts or assets only rebuilds the blog itself.
+# blog's code or assets only rebuilds the blog itself.
 {
   lib,
   pkgs,
@@ -31,7 +31,7 @@ let
       ../Cargo.lock
       ../migrations
       ../src
-      ../posts
+      ../tests
       ../input.css
       (fs.difference ../dist (fs.maybeMissing ../dist/styles.css))
     ];
@@ -51,31 +51,10 @@ craneLib.buildPackage (commonArgs // {
   postInstall = ''
     share=$out/share/taichiwayfarer
     mkdir -p $share
-    cp -r posts dist $share/
+    cp -r dist $share/
+    rm -r $share/dist/img
     tailwindcss -i ./input.css -o $share/dist/styles.css --minify
-
-    # Images: at most 1200 px (twice the content column), converted to sRGB
-    # and without metadata such as GPS locations. The names stay the same, so
-    # posts keep referring to them as before. The output path is absolute:
-    # vipsthumbnail would otherwise write next to the input file.
-    # A test in src/assets.rs makes sure dist/img has only these formats.
-    shopt -s nullglob nocaseglob
-    for image in dist/img/*.jpg dist/img/*.jpeg dist/img/*.png; do
-      name=$(basename "$image")
-      case "$name" in
-        *.[pP][nN][gG])
-          options="keep=none,compression=9"
-          # Keep icons drawn with few colours small: save them with a palette again.
-          if [ "$(vipsheader -f palette "$image" 2>/dev/null)" = 1 ]; then
-            options="$options,palette,Q=100"
-          fi
-          ;;
-        *) options="Q=80,keep=none,optimize_coding,interlace" ;;
-      esac
-      vipsthumbnail "$image" --size '1200x1200>' --export-profile srgb \
-        -o "$share/dist/img/$name[$options]"
-    done
-    shopt -u nullglob nocaseglob
+    bash ${./resize-images.sh} dist/img $share/dist/img
   '';
 
   meta = {

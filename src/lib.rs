@@ -1,6 +1,6 @@
 pub mod assets;
-pub mod data;
 pub mod db;
+pub mod extra;
 pub mod mail;
 pub mod newsletter;
 pub mod posts;

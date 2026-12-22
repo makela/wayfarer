@@ -2,7 +2,7 @@
 //! post and when, and the movements in the slow set's video. The JSON is
 //! written by hand, as its shapes are small and fixed.
 
-use crate::data::{self, SetVideo};
+use crate::extra::Video;
 use crate::posts::PostPage;
 use maud::{Markup, PreEscaped, html};
 use std::fmt::Write as _;
@@ -25,20 +25,12 @@ fn string(value: &str) -> String {
     out
 }
 
-/// The seconds of a time in a video, "MM:SS".
-fn seconds(time: &str) -> Option<u32> {
-    let (minutes, seconds) = time.split_once(':')?;
-    Some(minutes.parse::<u32>().ok()? * 60 + seconds.parse::<u32>().ok()?)
-}
-
-/// The video of a set, with each movement as a part of it. A part's address
-/// has its time, from which the page starts the video (`?t=`, see video.js).
-fn video(video: &SetVideo, url: &str) -> String {
-    let parts: Vec<(u32, &str)> = video
-        .names
-        .iter()
-        .filter_map(|&(time, _, _, name)| Some((seconds(time)?, name)))
-        .collect();
+/// The video of a set on the post's page at `url`, with each movement as a
+/// part of it. A part's address has its time, from which the page starts the
+/// video (`?t=`, see video.js). Its title and description are the post's for
+/// search engines.
+fn video(page: &PostPage, video: &Video, url: &str) -> String {
+    let parts = page.extra.chapters();
     let clips: Vec<String> = parts
         .iter()
         .enumerate()
@@ -53,13 +45,18 @@ fn video(video: &SetVideo, url: &str) -> String {
         .collect();
     format!(
         r#"{{"@context":"https://schema.org","@type":"VideoObject","name":{},"description":{},"thumbnailUrl":{},"uploadDate":{},"duration":"PT{}S","embedUrl":{},"hasPart":[{}]}}"#,
-        string(video.title),
-        string(video.description),
+        string(&page.post.search_title),
+        string(
+            page.post
+                .search_description
+                .as_deref()
+                .unwrap_or(&page.description)
+        ),
         string(&format!(
             "https://i.ytimg.com/vi/{}/maxresdefault.jpg",
             video.id
         )),
-        string(video.uploaded),
+        string(&video.uploaded),
         video.seconds,
         string(&format!("https://www.youtube.com/embed/{}", video.id)),
         clips.join(","),
@@ -90,8 +87,8 @@ pub fn post(page: &PostPage, site_url: &str) -> Markup {
     );
     html! {
         script type="application/ld+json" { (PreEscaped(article)) }
-        @if let Some(set) = data::set_video(&page.post.url) {
-            script type="application/ld+json" { (PreEscaped(video(&set, &url))) }
+        @if let Some(set) = &page.extra.video {
+            script type="application/ld+json" { (PreEscaped(video(page, set, &url))) }
         }
     }
 }
@@ -109,19 +106,20 @@ mod tests {
     }
 
     #[test]
-    fn every_movement_is_a_part_of_the_video() {
-        let set = data::set_video("the-slow-set").map(|set| video(&set, "https://example.test"));
-        let json = set.unwrap_or_default();
-        assert_eq!(json.matches(r#""@type":"Clip""#).count(), 89);
+    fn every_movement_is_a_part_of_the_video() -> Result<(), String> {
+        let posts = crate::posts::tests::sample_posts()?;
+        let page = posts.post_map.get("the-slow-set").ok_or("no slow set")?;
+        let set = page.extra.video.as_ref().ok_or("no video")?;
+        let json = video(page, set, "https://example.test");
+        assert_eq!(json.matches(r#""@type":"Clip""#).count(), 5);
         assert!(json.contains(
             r#"{"@type":"Clip","name":"4. Single Whip","startOffset":47,"endOffset":65,"url":"https://example.test?t=47"}"#
         ));
-        let mut last = 0;
-        for (time, ..) in data::get_slow_set_names() {
-            let start = seconds(time);
-            assert!(start.is_some_and(|start| start >= last), "{time}");
-            last = start.unwrap_or_default();
-        }
-        assert!(last < 1801);
+        // The last until the end of the video.
+        assert!(
+            json.contains(r#""startOffset":65,"endOffset":1801,"#),
+            "{json}"
+        );
+        Ok(())
     }
 }

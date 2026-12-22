@@ -1,0 +1,17 @@
+# The first movements of the slow set and its video.
+
+[video]
+id = "mha0hp_cLHE"
+uploaded = "2026-08-18T09:45:59-07:00"
+seconds = 1801
+
+[movements]
+title = "Movements of the Slow Set"
+# [where it starts in the video, Chinese, pinyin, English]
+names = [
+  ["00:00", "预备式", "Yùbèi shì", "Preparation"],
+  ["00:04", "太极起式", "Tàijí qǐ shì", "Tai Chi Starting Movement"],
+  ["00:12", "揽雀尾", "Lǎn què wěi", "Embrace the Bird's Tail"],
+  ["00:47", "单鞭", "Dān biān", "Single Whip"],
+  ["01:05", "提手", "Tí shǒu", "Close Hands"],
+]

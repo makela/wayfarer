@@ -8,7 +8,13 @@ search (`/search?q=…`, see `src/search.rs`). Search ignores case and accents, 
 "man quan" finds "màn quán", and also covers the extra content under posts.
 Readers can subscribe to new posts by email, see [Subscribers](#subscribers).
 
+The posts and their photos are in a private repository of their own, see
+[Posts](#posts), so that a post isn't public before its time.
+
 ## Development
+
+Clone the posts next to this repository, as `../wayfarer-content`, or set
+`CONTENT_DIR` in `.env` to where they are.
 
 Enter the dev shell with direnv (`.envrc`) or `nix develop`, then:
 
@@ -30,30 +36,33 @@ Skip it once with `git commit --no-verify`.
 
 All settings are optional environment variables, read also from a `.env` file.
 See `.env.example` for the list and defaults: `HOST`, `PORT`, `SITE_URL`,
-`NOINDEX`, `POST_DIR`, `STATIC_DIR`, `DEV`, `RUST_LOG`, and for the
+`NOINDEX`, `CONTENT_DIR`, `STATIC_DIR`, `DEV`, `RUST_LOG`, and for the
 database and the subscribers `DATABASE_URL`, `MAIL_FROM`, `NOTIFY_EMAIL` and
 `SMTP_*`.
 
 The server refuses to start if a post file, an image a post shows or a static
-file the pages link to is missing, and logs which one.
+file the pages link to is missing, or the list of posts has a mistake, and
+logs which. `taichiwayfarer check` (`cargo run -- check`) loads the posts the
+same way and stops there.
 
-## Writing a post
+## Posts
 
-1. Write the post in `posts/<name>.md`.
-2. Add it to the top of `POSTS` in `src/posts.rs`, newest first:
-   `("Title", "Sandy Island Camp 2026", "<name>", "2026-10-24 15:28")`, with
-   the time in Helsinki time. The second is where the post is from, for its
-   title in search engines: "Do Bigger: Sandy Island Camp 2025". Leave it empty,
-   `""`, if the title already says it.
-   A post with a time in the future is published when that time comes, without
-   a restart. Until then it is left out of the posts, the feed, the sitemap and
-   search, and its page is not found. In dev mode (`just watch`) scheduled
-   posts show up right away. A line commented out there is a draft.
-3. Put photos in `dist/img` and show them with `![Description](/static/img/photo.jpg)`.
-   Full-size photos are fine, they are resized when the package is built.
-   The pre-commit hook refuses photos with a GPS location, since the
-   originals are public in the repository. Remove it with
-   `exiftool -gps:all= -overwrite_original dist/img/photo.jpg`.
+The posts are in the content directory (`CONTENT_DIR`), a clone of their own
+private repository, `wayfarer-content`. Its README tells how to write and
+publish a post. In it:
+
+- `posts.toml` lists the posts, newest first, with their titles, places and
+  times (`Entry` in `src/posts.rs`).
+- `posts/<name>.md` is a post, and `posts/<name>.toml` the extra content under
+  it, if any: the movements of a set and its video, or a glossary
+  (`src/extra.rs`).
+- `img/` has the photos the posts show as `/static/img/<photo>`. The site's
+  own pictures in `dist/img` come first, so a post can show those too.
+
+A post with a time in the future is published when that time comes, without a
+restart. Until then it is left out of the posts, the feed, the sitemap and
+search, and its page is not found. In dev mode (`just watch`) scheduled posts
+show up right away.
 
 The first paragraph becomes the post's description for search engines, link
 previews, the feed and the subscribers' email, and the first photo its preview
@@ -62,13 +71,17 @@ image.
 When the post is published, the subscribers get it by email, within a minute.
 A post whose date is over a week in the past when it's added isn't sent.
 
-Extra content under some posts, such as the movement names of the slow set, is
-in `get_extra_markup` in `src/data.rs`.
+`nix run .#prepare-content -- <content> <output>` checks the posts with the
+site (`check`) and copies them to the output with the photos resized to at
+most 1200 px, without metadata such as GPS locations
+(`nix/prepare-content.nix`). The content's `just publish` runs it from GitHub
+and copies the output to the server.
 
-The tests check that every post has its file and photos, that dates are valid
-and in order, and that names are unique.
-Otherwise the tests see the site as it was on November 1, 2026, so a new post
-cannot break them.
+`cargo run --bin print-movements <content>/posts/the-slow-set.toml` prints the
+movements of a set with their times, for the video's chapters on YouTube.
+
+The tests use the sample posts in `tests/content`, and see the site as it was
+on November 1, 2026.
 
 ## Subscribers
 
@@ -101,9 +114,10 @@ the form, and get a welcome email telling how it works now. On the server, use
 
 ## Deployment
 
-`nix/package.nix` builds the server with the posts and static files. On the
-way it builds a minified `styles.css`, and resizes the photos to at most
-1200 px without metadata such as GPS locations. The originals stay as they are.
+`nix/package.nix` builds the server with its static files. On the way it
+builds a minified `styles.css`, and resizes the site's pictures as
+`prepare-content` does the posts' photos (`nix/resize-images.sh`). The
+originals stay as they are.
 
 `nix/module.nix` is a NixOS module that runs the site as a hardened systemd
 service, one per instance, listening on 127.0.0.1:3000 by default. With a
@@ -111,7 +125,14 @@ service, one per instance, listening on 127.0.0.1:3000 by default. With a
 set `siteUrl` and put a reverse proxy with TLS in front yourself
 (`nginxLocations` has the locations for nginx). Usage, for example with a
 `www` instance and a test copy that search engines don't index, is described
-at the top of the module.
+at the top of the module. `nix build .#checks.x86_64-linux.module -L` runs it
+in a virtual machine with the sample posts (`nix/test.nix`).
+
+Each instance reads the posts from its `contentDir`, e.g.
+`/srv/taichiwayfarer-content`, through the group `taichiwayfarer`, which the
+module creates. The directory must not be under /home, which the service
+can't see. Your login on the server must be in that group for the copies to
+keep it, see the content's README.
 
 For the emails, the `www` instance needs `smtp` settings; the example at the
 top of the module sends through Gmail. That needs a Gmail app password
@@ -122,7 +143,8 @@ Gmail allows about 500 emails a day and keeps a copy of each in Sent.
 The module's `taichiwayfarer-<name>-subscribers` runs the subscribers command
 for an instance, e.g. `sudo taichiwayfarer-www-subscribers import < emails.txt`.
 
-To publish, update the clone the server builds from and switch:
+To publish a new version of the site, update the clone the server builds
+from and switch. New posts need no rebuild, see the content's README.
 
 ```sh
 git pull
@@ -156,6 +178,7 @@ sudo nixos-rebuild switch
 
 ## License
 
-The code is under the MIT license, see `LICENSE`. The posts in `posts/` and
-the photos in `dist/img/` are all rights reserved. The fonts in `dist/fonts/`
+The code is under the MIT license, see `LICENSE`. The photos in `dist/img/`
+and the posts in earlier versions of this repository are all rights reserved;
+the posts are now in their own repository. The fonts in `dist/fonts/`
 are under the SIL Open Font License, with their license files next to them.

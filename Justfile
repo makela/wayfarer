@@ -1,3 +1,8 @@
+set dotenv-load
+
+# The posts, see the README
+content := env("CONTENT_DIR", "../wayfarer-content")
+
 [parallel]
 watch: dev tailwind
 
@@ -5,7 +10,7 @@ watch: dev tailwind
 # watched too, so a rebuilt dist/styles.css gets a new asset hash.
 dev:
     DEV= watchexec --restart --no-vcs-ignore --no-project-ignore \
-        --watch src --watch posts --watch dist --watch Cargo.toml \
+        --watch src --watch {{ content }} --watch dist --watch Cargo.toml \
         {{ if path_exists(".env") == "true" { "--watch .env" } else { "" } }} -- cargo run
 
 tailwind:
