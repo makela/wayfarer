@@ -7,23 +7,23 @@
 //! when it is published, if it was published within a week: a post added
 //! with an older date is not sent.
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use lettre::message::Mailbox;
 use std::sync::Arc;
 use tokio::sync::Notify;
 
 use crate::mail::{Context, Failure, Mailer};
 use crate::posts::PostRepository;
-use crate::subscribers::{self, Kind, Pending, Store, timestamp};
+use crate::subscribers::{self, Kind, Pending, Store, days, timestamp};
 
 /// How often to look for newly published posts and emails to send.
 const POLL: std::time::Duration = std::time::Duration::from_secs(60);
 /// Posts published longer ago than this aren't sent.
-const ANNOUNCE_WITHIN: Duration = Duration::days(7);
+const ANNOUNCE_WITHIN: SignedDuration = days(7);
 /// An email that fails for longer than this is given up on.
-const GIVE_UP_AFTER: Duration = Duration::days(3);
+const GIVE_UP_AFTER: SignedDuration = days(3);
 /// The longest wait between tries of an email.
-const LONGEST_RETRY: Duration = Duration::hours(1);
+const LONGEST_RETRY: SignedDuration = SignedDuration::from_hours(1);
 
 pub struct Newsletter {
     pub store: Store,
@@ -35,7 +35,7 @@ pub struct Newsletter {
     pub site_url: Arc<str>,
     pub posts: Arc<PostRepository>,
     /// The time that decides which posts are published, as the site's.
-    pub clock: fn() -> DateTime<Utc>,
+    pub clock: fn() -> Timestamp,
     /// A pause after each email, to go easy on the mail server.
     pub pause: std::time::Duration,
 }
@@ -52,7 +52,7 @@ impl Newsletter {
     /// Works until the server stops.
     pub async fn run(self, wake: Arc<Notify>) {
         loop {
-            if let Err(error) = self.tick(Utc::now()).await {
+            if let Err(error) = self.tick(Timestamp::now()).await {
                 tracing::error!(%error, "Newsletter failed, trying again in a minute");
             }
             tokio::select! {
@@ -64,7 +64,7 @@ impl Newsletter {
 
     /// One round: announces newly published posts, deletes sign-ups left
     /// unconfirmed and sends what's due.
-    pub async fn tick(&self, now: DateTime<Utc>) -> subscribers::Result<Report> {
+    pub async fn tick(&self, now: Timestamp) -> subscribers::Result<Report> {
         let queued = self.announce(now).await?;
         let deleted = self.store.delete_unconfirmed(now).await?;
         if deleted > 0 {
@@ -79,7 +79,7 @@ impl Newsletter {
     }
 
     /// Queues the emails of posts published since the last round.
-    async fn announce(&self, now: DateTime<Utc>) -> subscribers::Result<u64> {
+    async fn announce(&self, now: Timestamp) -> subscribers::Result<u64> {
         let first = !self.store.has_announced().await?;
         let mut queued = 0;
         // Oldest first, so several at once arrive in order.
@@ -106,7 +106,7 @@ impl Newsletter {
         Ok(queued)
     }
 
-    async fn send_due(&self, now: DateTime<Utc>) -> subscribers::Result<(usize, usize)> {
+    async fn send_due(&self, now: Timestamp) -> subscribers::Result<(usize, usize)> {
         let context = Context {
             from: &self.from,
             site_url: &self.site_url,
@@ -146,7 +146,7 @@ impl Newsletter {
                     // never giving up, so that no subscriber misses a post.
                     failed += 1;
                     let minutes = 1i64 << pending.attempts.clamp(0, 6);
-                    let wait = Duration::minutes(minutes).min(LONGEST_RETRY);
+                    let wait = SignedDuration::from_mins(minutes).min(LONGEST_RETRY);
                     tracing::error!(%error, retry_in = %wait, "Can't send any email: check the SMTP login, connection or daily limit");
                     self.store.retry(pending.id, now + wait).await?;
                     break;
@@ -159,7 +159,7 @@ impl Newsletter {
                     } else {
                         // 1, 2, 4… minutes, at most an hour.
                         let minutes = 1i64 << pending.attempts.clamp(0, 6);
-                        let wait = Duration::minutes(minutes).min(LONGEST_RETRY);
+                        let wait = SignedDuration::from_mins(minutes).min(LONGEST_RETRY);
                         tracing::warn!(%error, to = %pending.subscriber.email, retry_in = %wait, "Email failed");
                         self.store.retry(pending.id, now + wait).await?;
                         // The others would likely fail too; on the next round.
@@ -199,32 +199,31 @@ impl Newsletter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use lettre::transport::stub::AsyncStubTransport;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    fn at(month: u32, day: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, month, day, 12, 0, 0)
-            .single()
+    fn at(month: u32, day: u32) -> Timestamp {
+        format!("2026-{month:02}-{day:02}T12:00:00Z")
+            .parse()
             .unwrap_or_default()
     }
 
     /// Before "Don't Think — Just Do" of October 24.
-    fn october_14() -> DateTime<Utc> {
+    fn october_14() -> Timestamp {
         at(10, 14)
     }
-    fn october_25() -> DateTime<Utc> {
+    fn october_25() -> Timestamp {
         at(10, 25)
     }
-    fn november_1() -> DateTime<Utc> {
+    fn november_1() -> Timestamp {
         at(11, 1)
     }
 
     fn newsletter(
         store: &Store,
         stub: &AsyncStubTransport,
-        clock: fn() -> DateTime<Utc>,
+        clock: fn() -> Timestamp,
     ) -> Result<Newsletter, Box<dyn std::error::Error>> {
         Ok(Newsletter {
             store: store.clone(),
@@ -406,14 +405,14 @@ mod tests {
 
         let stub = AsyncStubTransport::new_ok();
         let working = newsletter(&store, &stub, november_1)?;
-        working.tick(now + Duration::minutes(1)).await?;
+        working.tick(now + SignedDuration::from_mins(1)).await?;
         assert_eq!(sent(&stub).await.len(), 2);
 
         // Failing for days: given up.
         store.import("c@example.com", now).await?;
-        let later = now + GIVE_UP_AFTER + Duration::minutes(1);
+        let later = now + GIVE_UP_AFTER + SignedDuration::from_mins(1);
         failing.tick(later).await?;
-        assert_eq!(store.due(later + Duration::days(1)).await?.len(), 0);
+        assert_eq!(store.due(later + days(1)).await?.len(), 0);
         Ok(())
     }
 }

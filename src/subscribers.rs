@@ -3,14 +3,14 @@
 //! (double opt-in); imported subscribers count as confirmed. The emails are
 //! sent by `newsletter.rs`.
 
-use chrono::{DateTime, Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use sqlx::{Row, SqlitePool};
 
 /// Longest note kept, in characters; the form allows as much.
 pub const NOTE_LENGTH: usize = 2000;
 /// Confirmation emails at most this often to one address, so the form can't
 /// be used to flood someone's inbox.
-const CONFIRMATION_INTERVAL: Duration = Duration::days(1);
+const CONFIRMATION_INTERVAL: SignedDuration = days(1);
 /// Confirmation emails at most this many an hour in all, to stay well within
 /// the sending limits of the mail account.
 const CONFIRMATIONS_PER_HOUR: i64 = 30;
@@ -19,14 +19,20 @@ const CONFIRMATIONS_PER_HOUR: i64 = 30;
 const CONFIRMATIONS_PER_DAY: i64 = 100;
 /// Sign-ups not confirmed in this time after their last confirmation
 /// email are deleted.
-pub const UNCONFIRMED_KEPT: Duration = Duration::days(7);
+pub const UNCONFIRMED_KEPT: SignedDuration = days(7);
 
 pub type Result<T> = std::result::Result<T, sqlx::Error>;
 
+/// `count` days of 24 hours.
+#[must_use]
+pub const fn days(count: i64) -> SignedDuration {
+    SignedDuration::from_hours(24 * count)
+}
+
 /// A time as stored: UTC to the second, as text that sorts by time.
 #[must_use]
-pub fn timestamp(time: DateTime<Utc>) -> String {
-    time.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+pub fn timestamp(time: Timestamp) -> String {
+    time.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 /// A new secret for the links of a subscriber's emails.
@@ -175,14 +181,14 @@ impl Store {
 
     /// Signs up `email`, which must be valid (see [`parse_email`]), with a
     /// note about themselves, and queues the email to confirm it.
-    pub async fn subscribe(&self, email: &str, note: &str, now: DateTime<Utc>) -> Result<Signup> {
+    pub async fn subscribe(&self, email: &str, note: &str, now: Timestamp) -> Result<Signup> {
         let note: String = note.trim().chars().take(NOTE_LENGTH).collect();
         let mut tx = self.begin_writing().await?;
         // The limits first, so that the page doesn't tell a subscribed
         // address from others while they're reached.
         let lately: i64 =
             sqlx::query_scalar("SELECT count(*) FROM subscribers WHERE confirmation_sent_at > ?")
-                .bind(timestamp(now - Duration::hours(1)))
+                .bind(timestamp(now - SignedDuration::from_hours(1)))
                 .fetch_one(&mut *tx)
                 .await?;
         if lately >= CONFIRMATIONS_PER_HOUR {
@@ -190,7 +196,7 @@ impl Store {
         }
         let today: Vec<String> =
             sqlx::query_scalar("SELECT email FROM subscribers WHERE confirmation_sent_at > ?")
-                .bind(timestamp(now - Duration::days(1)))
+                .bind(timestamp(now - days(1)))
                 .fetch_all(&mut *tx)
                 .await?;
         if i64::try_from(today.len()).unwrap_or(i64::MAX) >= CONFIRMATIONS_PER_DAY {
@@ -265,7 +271,7 @@ impl Store {
 
     /// Confirms the sign-up with `token` and tells the owner about it.
     /// Returns the subscriber, or None for an unknown token.
-    pub async fn confirm(&self, token: &str, now: DateTime<Utc>) -> Result<Option<Subscriber>> {
+    pub async fn confirm(&self, token: &str, now: Timestamp) -> Result<Option<Subscriber>> {
         let mut tx = self.begin_writing().await?;
         let confirmed = sqlx::query(concat!(
             "UPDATE subscribers SET confirmed_at = ? WHERE token = ? AND confirmed_at IS NULL
@@ -313,7 +319,7 @@ impl Store {
     /// Adds `email` as confirmed, e.g. someone who asked for updates by
     /// email before the form, and queues a welcome email telling how it
     /// works now. Returns false if the address is already on the list.
-    pub async fn import(&self, email: &str, now: DateTime<Utc>) -> Result<bool> {
+    pub async fn import(&self, email: &str, now: Timestamp) -> Result<bool> {
         let mut tx = self.begin_writing().await?;
         let id: Option<i64> = sqlx::query_scalar(
             "INSERT INTO subscribers (email, token, created_at, confirmed_at) VALUES (?, ?, ?, ?)
@@ -365,7 +371,7 @@ impl Store {
 
     /// Marks the post as announced, and, if `send`, queues its email to every
     /// confirmed subscriber. Returns how many emails were queued.
-    pub async fn announce(&self, url: &str, send: bool, now: DateTime<Utc>) -> Result<u64> {
+    pub async fn announce(&self, url: &str, send: bool, now: Timestamp) -> Result<u64> {
         let mut tx = self.begin_writing().await?;
         let new = sqlx::query(
             "INSERT INTO announced_posts (url, announced_at) VALUES (?, ?)
@@ -397,7 +403,7 @@ impl Store {
     }
 
     /// The emails due to be sent by `now`, oldest first.
-    pub async fn due(&self, now: DateTime<Utc>) -> Result<Vec<Pending>> {
+    pub async fn due(&self, now: Timestamp) -> Result<Vec<Pending>> {
         sqlx::query(
             "SELECT o.id AS outbox_id, o.kind, o.post_url, o.created_at AS queued_at, o.attempts,
                     s.id, s.email, s.note, s.token, s.created_at, s.confirmed_at
@@ -441,7 +447,7 @@ impl Store {
     }
 
     /// Tries the email again at `next`.
-    pub async fn retry(&self, id: i64, next: DateTime<Utc>) -> Result<()> {
+    pub async fn retry(&self, id: i64, next: Timestamp) -> Result<()> {
         sqlx::query("UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE id = ?")
             .bind(timestamp(next))
             .bind(id)
@@ -453,7 +459,7 @@ impl Store {
     /// Deletes sign-ups that weren't confirmed in time after their last
     /// confirmation email, so a link sent again lasts as long as the first.
     /// Returns how many.
-    pub async fn delete_unconfirmed(&self, now: DateTime<Utc>) -> Result<u64> {
+    pub async fn delete_unconfirmed(&self, now: Timestamp) -> Result<u64> {
         let result = sqlx::query(
             "DELETE FROM subscribers WHERE confirmed_at IS NULL \
              AND coalesce(confirmation_sent_at, created_at) < ?",
@@ -470,7 +476,7 @@ async fn queue(
     subscriber_id: i64,
     kind: Kind,
     post_url: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<()> {
     sqlx::query(
         "INSERT INTO outbox (subscriber_id, kind, post_url, created_at, next_attempt_at)
@@ -489,17 +495,14 @@ async fn queue(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    fn noon() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 18, 12, 0, 0)
-            .single()
-            .unwrap_or_default()
+    fn noon() -> Timestamp {
+        "2026-11-18T12:00:00Z".parse().unwrap_or_default()
     }
 
-    async fn kinds(store: &Store, now: DateTime<Utc>) -> Result<Vec<(String, Option<Kind>)>> {
+    async fn kinds(store: &Store, now: Timestamp) -> Result<Vec<(String, Option<Kind>)>> {
         Ok(store
             .due(now)
             .await?
@@ -563,7 +566,7 @@ mod tests {
         assert!(store.confirm("no-such-token", now).await?.is_none());
 
         // Confirmed: signing up again sends nothing, even days later.
-        let later = now + Duration::days(3);
+        let later = now + days(3);
         assert_eq!(
             store.subscribe("a@example.com", "", later).await?,
             Signup::Unchanged
@@ -576,13 +579,13 @@ mod tests {
         let store = Store::in_memory().await?;
         let now = noon();
         store.subscribe("a@example.com", "", now).await?;
-        let next_day = now + Duration::days(1) + Duration::seconds(1);
+        let next_day = now + days(1) + SignedDuration::from_secs(1);
         let signup = store.subscribe("a@example.com", "Hello", next_day).await?;
         assert_eq!(signup, Signup::ConfirmationQueued);
         assert_eq!(store.list().await?[0].note, "Hello");
         // Not confirmed in a week: gone, with its emails.
-        assert_eq!(store.delete_unconfirmed(now + Duration::days(7)).await?, 0);
-        assert_eq!(store.delete_unconfirmed(now + Duration::days(9)).await?, 1);
+        assert_eq!(store.delete_unconfirmed(now + days(7)).await?, 0);
+        assert_eq!(store.delete_unconfirmed(now + days(9)).await?, 1);
         assert_eq!(store.list().await?.len(), 0);
         assert_eq!(store.due(next_day).await?.len(), 0);
         Ok(())
@@ -593,15 +596,15 @@ mod tests {
         let store = Store::in_memory().await?;
         let now = noon();
         store.subscribe("a@example.com", "", now).await?;
-        let again = now + Duration::days(6);
+        let again = now + days(6);
         assert_eq!(
             store.subscribe("a@example.com", "", again).await?,
             Signup::ConfirmationQueued
         );
-        assert_eq!(store.delete_unconfirmed(now + Duration::days(8)).await?, 0);
+        assert_eq!(store.delete_unconfirmed(now + days(8)).await?, 0);
         assert_eq!(
             store
-                .delete_unconfirmed(again + Duration::days(7) + Duration::seconds(1))
+                .delete_unconfirmed(again + days(7) + SignedDuration::from_secs(1))
                 .await?,
             1
         );
@@ -644,7 +647,7 @@ mod tests {
             store.subscribe("x@example.com", "", now).await?,
             Signup::TooMany
         );
-        let later = now + Duration::hours(1) + Duration::seconds(1);
+        let later = now + SignedDuration::from_hours(1) + SignedDuration::from_secs(1);
         assert_eq!(
             store.subscribe("x@example.com", "", later).await?,
             Signup::ConfirmationQueued
@@ -673,7 +676,7 @@ mod tests {
                 "{other}"
             );
         }
-        let next_day = now + Duration::days(1) + Duration::seconds(1);
+        let next_day = now + days(1) + SignedDuration::from_secs(1);
         assert_eq!(
             store.subscribe("victim+2@gmail.com", "", next_day).await?,
             Signup::ConfirmationQueued
@@ -687,7 +690,7 @@ mod tests {
         let mut now = noon();
         for n in 0..CONFIRMATIONS_PER_DAY {
             // Within the hourly limit
-            now += Duration::minutes(5);
+            now += SignedDuration::from_mins(5);
             let signup = store
                 .subscribe(&format!("{n}@example.com"), "", now)
                 .await?;
@@ -758,15 +761,17 @@ mod tests {
         assert_eq!(due[0].post_url.as_deref(), Some("new-post"));
 
         // Tried again later, not before.
-        store.retry(due[0].id, now + Duration::minutes(5)).await?;
+        store
+            .retry(due[0].id, now + SignedDuration::from_mins(5))
+            .await?;
         assert_eq!(store.due(now).await?.len(), 0);
-        let retried = store.due(now + Duration::minutes(5)).await?;
+        let retried = store.due(now + SignedDuration::from_mins(5)).await?;
         assert_eq!(retried[0].attempts, 1);
 
         // Unsubscribing takes the waiting emails with it.
         assert!(store.unsubscribe(&retried[0].subscriber.token).await?);
         assert!(!store.unsubscribe(&retried[0].subscriber.token).await?);
-        assert_eq!(store.due(now + Duration::days(1)).await?.len(), 0);
+        assert_eq!(store.due(now + days(1)).await?.len(), 0);
         Ok(())
     }
 }

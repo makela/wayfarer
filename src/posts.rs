@@ -1,6 +1,10 @@
 use crate::extra::Extra;
 use crate::search::{Excerpt, SearchText, html_text, query_words};
-use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
+use jiff::{
+    Timestamp,
+    civil::DateTime,
+    tz::{AmbiguousOffset, TimeZone},
+};
 use markdown::mdast::Node;
 use maud::Markup;
 use rss::{Guid, Item};
@@ -9,6 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// Page descriptions are cut to about the length search engines show.
 const DESCRIPTION_LENGTH: usize = 160;
@@ -29,24 +34,36 @@ pub struct Post {
     /// first paragraph.
     pub search_description: Option<String>,
     pub url: String,
-    pub published_at: NaiveDateTime,
+    pub published_at: DateTime,
 }
+
+/// The time zone of the posts' times, by the system's time zones, which are
+/// updated with the system, or without them, by those built in.
+static HELSINKI: LazyLock<TimeZone> = LazyLock::new(|| {
+    TimeZone::get("Europe/Helsinki").unwrap_or_else(|error| {
+        tracing::error!(%error, "No Helsinki time: the posts' times are taken as UTC");
+        TimeZone::UTC
+    })
+});
 
 impl Post {
     /// Whether the post's publication time, in Helsinki time, has come by `now`.
     #[must_use]
-    pub fn is_published(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_published(&self, now: Timestamp) -> bool {
         self.published_utc()
             .is_some_and(|published_at| published_at <= now)
     }
 
     /// The post's publication time, given in Helsinki time.
     #[must_use]
-    pub fn published_utc(&self) -> Option<DateTime<Utc>> {
-        chrono_tz::Europe::Helsinki
-            .from_local_datetime(&self.published_at)
-            .earliest()
-            .map(|published_at| published_at.with_timezone(&Utc))
+    pub fn published_utc(&self) -> Option<Timestamp> {
+        let time = HELSINKI.to_ambiguous_timestamp(self.published_at);
+        match time.offset() {
+            // Skipped, when clocks go forward
+            AmbiguousOffset::Gap { .. } => None,
+            // The first of the two, when they go back
+            _ => time.earlier().ok(),
+        }
     }
 
     /// Path of the post's page, see [`post_path`].
@@ -58,10 +75,11 @@ impl Post {
     /// The post as an RSS item, linking to it under `site_url`.
     #[must_use]
     pub fn to_item(&self, site_url: &str) -> Item {
-        let pub_date = chrono_tz::Europe::Helsinki
-            .from_local_datetime(&self.published_at)
-            .earliest()
-            .map(|date| date.to_rfc2822());
+        let pub_date = self.published_utc().map(|date| {
+            date.to_zoned_datetime(HELSINKI.clone())
+                .strftime("%a, %-d %b %Y %H:%M:%S %z")
+                .to_string()
+        });
 
         let link = format!("{site_url}{}", self.path());
 
@@ -83,7 +101,6 @@ impl Post {
             extensions: BTreeMap::new(),
             itunes_ext: None,
             dublin_core_ext: None,
-            atom_ext: None,
         }
     }
 }
@@ -158,8 +175,8 @@ fn parse_list(text: &str) -> Result<Vec<Post>, String> {
         if !urls.insert(url.clone()) {
             return Err(format!("post {url}: listed twice"));
         }
-        let published_at = NaiveDateTime::parse_from_str(&entry.published, "%Y-%m-%d %H:%M")
-            .map_err(|error| {
+        let published_at =
+            DateTime::strptime("%Y-%m-%d %H:%M", &entry.published).map_err(|error| {
                 format!(
                     "post {url}: published {:?} is not \"YYYY-MM-DD HH:MM\": {error}",
                     entry.published
@@ -479,7 +496,7 @@ impl PostRepository {
 
     /// The posts published by `now`, newest first. A post with a later
     /// publication time stays hidden until then.
-    pub fn published(&self, now: DateTime<Utc>) -> impl Iterator<Item = &Post> {
+    pub fn published(&self, now: Timestamp) -> impl Iterator<Item = &Post> {
         self.post_list
             .iter()
             .filter(move |post| post.is_published(now))
@@ -487,7 +504,7 @@ impl PostRepository {
 
     /// The page of the post named `url`, if it is published by `now`.
     #[must_use]
-    pub fn published_page(&self, url: &str, now: DateTime<Utc>) -> Option<&PostPage> {
+    pub fn published_page(&self, url: &str, now: Timestamp) -> Option<&PostPage> {
         self.post_map
             .get(url)
             .filter(|page| page.post.is_published(now))
@@ -497,7 +514,7 @@ impl PostRepository {
     /// `/static/img/photo.jpg`. Until then, a post's photos aren't shown
     /// either.
     #[must_use]
-    pub fn shows_photo(&self, src: &str, now: DateTime<Utc>) -> bool {
+    pub fn shows_photo(&self, src: &str, now: Timestamp) -> bool {
         self.published(now).any(|post| {
             self.post_map
                 .get(&post.url)
@@ -510,7 +527,7 @@ impl PostRepository {
     /// first, then those with more of the words in their title, otherwise
     /// newest first.
     #[must_use]
-    pub fn search(&self, query: &str, now: DateTime<Utc>) -> Vec<SearchHit<'_>> {
+    pub fn search(&self, query: &str, now: Timestamp) -> Vec<SearchHit<'_>> {
         let words = query_words(query);
         if words.is_empty() {
             return Vec::new();
@@ -739,7 +756,7 @@ pub(crate) mod tests {
 
     fn found(repository: &PostRepository, query: &str) -> Vec<String> {
         repository
-            .search(query, Utc::now())
+            .search(query, Timestamp::now())
             .iter()
             .map(|hit| hit.post.url.clone())
             .collect()
@@ -751,7 +768,7 @@ pub(crate) mod tests {
         // In the movement names under the post, not in its markdown.
         assert!(found(&posts, "single whip").contains(&"the-slow-set".to_string()));
         // Accents don't matter, and the excerpt keeps them. The phrase ranks first.
-        let hits = posts.search("MAN QUAN", Utc::now());
+        let hits = posts.search("MAN QUAN", Timestamp::now());
         let hit = hits.first().ok_or("no hit for man quan")?;
         assert_eq!(hit.post.url, "the-slow-set");
         assert_eq!(
@@ -772,12 +789,8 @@ pub(crate) mod tests {
         let posts = sample_posts()?;
         let newest = posts.post_list.first().ok_or("no posts")?;
         // A minute before the newest post's time, and at it.
-        let at = chrono_tz::Europe::Helsinki
-            .from_local_datetime(&newest.published_at)
-            .earliest()
-            .ok_or("no Helsinki time")?
-            .with_timezone(&Utc);
-        let before = at - chrono::Duration::minutes(1);
+        let at = newest.published_utc().ok_or("no Helsinki time")?;
+        let before = at - jiff::SignedDuration::from_mins(1);
 
         assert!(!newest.is_published(before) && newest.is_published(at));
         assert!(posts.published(before).all(|post| post.url != newest.url));

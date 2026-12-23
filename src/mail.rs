@@ -258,7 +258,7 @@ impl Context<'_> {
     /// A new post.
     pub fn post(&self, subscriber: &Subscriber, page: &PostPage) -> Result<Message, String> {
         let link = format!("{}{}", self.site_url, page.post.path());
-        let date = page.post.published_at.format("%B %e, %Y").to_string();
+        let date = page.post.published_at.strftime("%B %e, %Y").to_string();
         let title = &page.post.title;
         let text = format!(
             "{title}\n{date}\n\n{}\n\nRead the post: {link}",

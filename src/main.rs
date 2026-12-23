@@ -6,12 +6,12 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::get,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use lettre::message::Mailbox;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
-use rss::extension::atom::{AtomExtension, Link};
-use rss::{ChannelBuilder, Item};
-use std::collections::HashMap;
+use rss::extension::Extension;
+use rss::{Channel, Item};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path as FsPath;
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -51,7 +51,7 @@ struct AppState {
     noindex: bool,
     /// The current time, which decides which posts are published. A function,
     /// so that tests can pick the time.
-    now: fn() -> DateTime<Utc>,
+    now: fn() -> Timestamp,
     /// The subscribers to new posts by email.
     subscribers: Store,
     /// Wakes the newsletter to send a confirmation email at once.
@@ -182,8 +182,8 @@ fn static_image(name: &str, class: Option<&str>, alt: &str) -> Markup {
 /// for browsers and search engines.
 fn date(post: &Post) -> Markup {
     html! {
-        time datetime=(post.published_at.format("%Y-%m-%d")) {
-            (post.published_at.format("%B %e, %Y"))
+        time datetime=(post.published_at.strftime("%Y-%m-%d")) {
+            (post.published_at.strftime("%B %e, %Y"))
         }
     }
 }
@@ -355,21 +355,30 @@ async fn feed(State(state): State<AppState>) -> impl IntoResponse {
         })
         .collect();
     let pub_date = items.first().and_then(|item| item.pub_date.clone());
-    let mut channel = ChannelBuilder::default()
-        .title("Tai Chi Wayfarer")
-        .link(state.site_url.to_string())
-        .description("RSS feed of Tai Chi Wayfarer posts.")
-        .pub_date(pub_date)
-        .items(items)
-        .build();
+    let mut channel = Channel::default();
+    channel.set_title("Tai Chi Wayfarer");
+    channel.set_link(state.site_url.to_string());
+    channel.set_description("RSS feed of Tai Chi Wayfarer posts.");
+    channel.set_pub_date(pub_date);
+    channel.set_items(items);
     // The feed's own address, which feed validators ask for.
-    let mut self_link = Link::default();
-    self_link.set_href(format!("{}/feed.xml", state.site_url));
-    self_link.set_rel("self");
-    self_link.set_mime_type(Some("application/rss+xml".to_string()));
-    channel.set_atom_ext(AtomExtension {
-        links: vec![self_link],
-    });
+    let self_link = Extension {
+        name: "atom:link".to_string(),
+        attrs: BTreeMap::from([
+            ("href".to_string(), format!("{}/feed.xml", state.site_url)),
+            ("rel".to_string(), "self".to_string()),
+            ("type".to_string(), "application/rss+xml".to_string()),
+        ]),
+        ..Extension::default()
+    };
+    channel.set_namespaces(BTreeMap::from([(
+        "atom".to_string(),
+        "http://www.w3.org/2005/Atom".to_string(),
+    )]));
+    channel.set_extensions(BTreeMap::from([(
+        "atom".to_string(),
+        BTreeMap::from([("link".to_string(), vec![self_link])]),
+    )]));
     (
         [(header::CONTENT_TYPE, "text/xml; charset=utf-8")],
         channel.to_string(),
@@ -386,7 +395,7 @@ async fn sitemap(State(state): State<AppState>) -> impl IntoResponse {
             @for post in state.posts.published((state.now)()) {
                 url {
                     loc { (state.site_url) (post.path()) }
-                    lastmod { (post.published_at.format("%Y-%m-%d")) }
+                    lastmod { (post.published_at.strftime("%Y-%m-%d")) }
                 }
             }
         }
@@ -411,11 +420,11 @@ async fn robots(State(state): State<AppState>) -> impl IntoResponse {
 
 /// The time that decides which posts are published. In dev mode it is far in
 /// the future, so scheduled posts show up while they are being written.
-fn clock(dev: bool) -> fn() -> DateTime<Utc> {
+fn clock(dev: bool) -> fn() -> Timestamp {
     if dev {
-        || DateTime::<Utc>::MAX_UTC
+        || Timestamp::MAX
     } else {
-        Utc::now
+        Timestamp::now
     }
 }
 
@@ -711,7 +720,7 @@ async fn subscribe(
     };
     match state
         .subscribers
-        .subscribe(&email, field("note"), Utc::now())
+        .subscribe(&email, field("note"), Timestamp::now())
         .await
     {
         Ok(Signup::TooMany) => subscription_page(
@@ -796,7 +805,11 @@ async fn confirm(
     Query(params): Query<HashMap<String, String>>,
     State(state): State<AppState>,
 ) -> Response {
-    match state.subscribers.confirm(token(&params), Utc::now()).await {
+    match state
+        .subscribers
+        .confirm(token(&params), Timestamp::now())
+        .await
+    {
         Ok(Some(subscriber)) => {
             state.wake.notify_one();
             subscribed(&state, &subscriber.email)
@@ -1127,7 +1140,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::error!(%error, "Failed to load posts, check CONTENT_DIR");
         error
     })?;
-    let published = posts.published(Utc::now()).count();
+    let published = posts.published(Timestamp::now()).count();
     tracing::info!(
         content_dir,
         posts = posts.post_list.len(),
@@ -1302,7 +1315,7 @@ async fn subscribers_command(
                     continue;
                 }
                 let email = parse_email(line).ok_or(format!("not an email address: {line}"))?;
-                if store.import(&email, Utc::now()).await? {
+                if store.import(&email, Timestamp::now()).await? {
                     added += 1;
                 } else {
                     existing += 1;
@@ -1426,7 +1439,6 @@ mod tests {
     use super::*;
     use axum::body::{Body, to_bytes};
     use axum::http::HeaderMap;
-    use chrono::TimeZone;
     use tower::ServiceExt;
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -1438,17 +1450,15 @@ mod tests {
     }
 
     /// After "Don't Think — Just Do" and before "Study Your Movements".
-    fn november_1() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 1, 12, 0, 0)
-            .single()
-            .unwrap_or_default()
+    fn november_1() -> Timestamp {
+        "2026-11-01T12:00:00Z".parse().unwrap_or_default()
     }
 
     /// The app as if the time were what `now` returns.
     async fn test_app_at(
         site_url: &str,
         noindex: bool,
-        now: fn() -> DateTime<Utc>,
+        now: fn() -> Timestamp,
     ) -> TestResult<Router> {
         test_app_with(site_url, noindex, now, Store::in_memory().await?, true)
     }
@@ -1457,7 +1467,7 @@ mod tests {
     fn test_app_with(
         site_url: &str,
         noindex: bool,
-        now: fn() -> DateTime<Utc>,
+        now: fn() -> Timestamp,
         subscribers: Store,
         signups: bool,
     ) -> TestResult<Router> {
@@ -1563,16 +1573,14 @@ mod tests {
     }
 
     /// After "Study Your Movements", the newest sample post.
-    fn november_17() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 17, 12, 0, 0)
-            .single()
-            .unwrap_or_default()
+    fn november_17() -> Timestamp {
+        "2026-11-17T12:00:00Z".parse().unwrap_or_default()
     }
 
     #[tokio::test]
     async fn a_posts_photos_are_shown_once_it_is_published() -> TestResult {
         for (now, status) in [
-            (november_1 as fn() -> DateTime<Utc>, StatusCode::NOT_FOUND),
+            (november_1 as fn() -> Timestamp, StatusCode::NOT_FOUND),
             (november_17, StatusCode::OK),
             // In dev mode, scheduled posts and their photos show at once.
             (clock(true), StatusCode::OK),
@@ -1638,7 +1646,7 @@ mod tests {
             "{feed}"
         );
         assert!(feed.contains(
-            r#"<atom:link href="https://alt.example.com/feed.xml" rel="self" type="application/rss+xml"/>"#
+            r#"<atom:link href="https://alt.example.com/feed.xml" rel="self" type="application/rss+xml"></atom:link>"#
         ), "{feed}");
         Ok(())
     }
@@ -1906,10 +1914,8 @@ mod tests {
 
     /// Ten days before "Don't Think — Just Do", but after
     /// "Learn by Watching", the one before it.
-    fn october_14() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 10, 14, 12, 0, 0)
-            .single()
-            .unwrap_or_default()
+    fn october_14() -> Timestamp {
+        "2026-10-14T12:00:00Z".parse().unwrap_or_default()
     }
 
     #[test]
@@ -1920,10 +1926,10 @@ mod tests {
             posts.published(clock(true)()).count(),
             posts.post_list.len()
         );
-        assert!(clock(true)() > Utc::now() + chrono::Duration::days(365 * 1000));
+        assert!(clock(true)() > Timestamp::now() + taichiwayfarer::subscribers::days(365 * 1000));
         // Otherwise the real time decides.
         let real = clock(false)();
-        assert!((Utc::now() - real).num_seconds().abs() < 5);
+        assert!(Timestamp::now().duration_since(real).as_secs().abs() < 5);
         Ok(())
     }
 
@@ -2306,7 +2312,7 @@ mod tests {
             store.clone(),
             true,
         )?;
-        store.import("a@example.com", Utc::now()).await?;
+        store.import("a@example.com", Timestamp::now()).await?;
         let link = format!("/unsubscribe?token={}", store.list().await?[0].token);
         let (_, page) = fetch(&app, &link).await?;
         assert!(

@@ -81,7 +81,7 @@ pub fn post(page: &PostPage, site_url: &str) -> Markup {
     let article = format!(
         r#"{{"@context":"https://schema.org","@type":"BlogPosting","headline":{},"datePublished":"{}","author":{{"@type":"Person","name":"Timo","url":{}}},"mainEntityOfPage":{}{image}}}"#,
         string(&page.post.title),
-        page.post.published_at.format("%Y-%m-%d"),
+        page.post.published_at.strftime("%Y-%m-%d"),
         string(&format!("{site_url}/about")),
         string(&url),
     );
